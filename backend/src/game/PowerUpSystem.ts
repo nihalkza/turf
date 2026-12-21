@@ -3,15 +3,17 @@ import { PlayerState } from '../schemas/PlayerState';
 import { CELL_SIZE, GRID_SIZE } from './MovementSystem';
 import { TerritorySystem } from './TerritorySystem';
 
-const POWERUP_TYPES: PowerUpType[] = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR'];
-const MAX_ACTIVE_POWERUPS = 3;
-const SPAWN_INTERVAL_MS = 9000;
+const POWERUP_TYPES: PowerUpType[] = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR', 'ZOOM_OUT', 'AREA_BLAST'];
+const MAX_ACTIVE_POWERUPS = 4;
+const SPAWN_INTERVAL_MS = 8000;
 
 export const POWERUP_DURATIONS_MS = {
   SPEED: 5000,
   SHIELD: 5000,
   DOUBLE_CAPTURE: 8000,
   RADAR: 6000,
+  ZOOM_OUT: 8000,
+  AREA_BLAST_FREEZE: 860,
   TELEPORT_COOLDOWN: 10000
 };
 
@@ -69,6 +71,12 @@ export class PowerUpSystem {
       case 'RADAR':
         player.radarUntil = now + POWERUP_DURATIONS_MS.RADAR;
         break;
+      case 'ZOOM_OUT':
+        player.zoomOutUntil = now + POWERUP_DURATIONS_MS.ZOOM_OUT;
+        break;
+      case 'AREA_BLAST':
+        player.freezeUntil = now + POWERUP_DURATIONS_MS.AREA_BLAST_FREEZE;
+        break;
       case 'TELEPORT':
         player.hasTeleport = true;
         break;
@@ -77,8 +85,10 @@ export class PowerUpSystem {
 
   private spawnOne(state: GameState, territory: TerritorySystem): void {
     for (let attempt = 0; attempt < 25; attempt++) {
-      const gx = 6 + Math.floor(Math.random() * (GRID_SIZE - 12));
-      const gy = 6 + Math.floor(Math.random() * (GRID_SIZE - 12));
+      const angle = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
+      const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);
+      const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(angle) * r);
       const x = gx * CELL_SIZE + CELL_SIZE * 0.5;
       const y = gy * CELL_SIZE + CELL_SIZE * 0.5;
 

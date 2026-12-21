@@ -10,7 +10,7 @@ export function createModals(root) {
           <p style="margin:0 0 8px;"><strong>1. Capture Territory:</strong> Leave your zone to draw a glowing trail, then return to enclose and claim the area inside.</p>
           <p style="margin:0 0 8px;"><strong>2. Slice &amp; Eliminate:</strong> Cross your opponent's exposed trail to eliminate them immediately and win the match!</p>
           <p style="margin:0 0 8px;"><strong>3. Controls:</strong> Desktop uses <strong>WASD / Arrows</strong> (Space = Teleport). Mobile uses <strong>Touch Joystick / Swipe</strong> + Teleport button.</p>
-          <p style="margin:0;"><strong>4. Power-Ups:</strong> ⚡ Speed, 🛡️ Shield (blocks 1 trail cut), 🌀 Teleport (return to safe turf), 2X Double Points, 📡 Radar.</p>
+          <p style="margin:0;"><strong>4. Power-Ups:</strong> ⚡ Speed (+45% for 5s), 🛡️ Shield (blocks 1 trail cut), 🌀 Teleport (warp home safely), 2X Double Points (8s), 📡 Radar (reveals enemies 6s), 🔭 Zoom Out (wider view 8s), 💥 2x2 Blast (captures expanding circle around you).</p>
         </div>
         <button id="close-how-btn" class="btn btn-primary">GOT IT</button>
       </div>

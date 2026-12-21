@@ -8,6 +8,7 @@ import { createMenuScreen } from './ui/screens/MenuScreen.js';
 import { createResultScreen } from './ui/screens/ResultScreen.js';
 
 const uiRoot = document.getElementById('ui-root');
+const phaserRoot = document.getElementById('phaser-root');
 const game = createPhaserGame('phaser-root');
 
 let activeScreen = 'menu';
@@ -24,19 +25,47 @@ const menuScreen = createMenuScreen(uiRoot, {
     await roomManager.joinRoom(code, name);
     switchToLobby();
   },
+  onPlayOffline: name => {
+    roomManager.startOfflineMatch(name, 'win');
+  },
   onOpenHow: () => modals.openHow(),
   onOpenSettings: () => modals.openSettings()
 });
 
 const lobbyScreen = createLobbyScreen(uiRoot, {
   onToggleReady: ready => roomManager.sendReady(ready),
+  onSelectMode: mode => roomManager.sendGameMode(mode),
   onStartMatch: () => roomManager.sendStartMatch(),
-  onLeaveRoom: () => roomManager.leaveRoom()
+  onLeaveRoom: () => roomManager.leaveRoom(),
+  onSendChat: text => roomManager.sendChat(text)
 });
+
+function pickSpectateTarget(step = 0) {
+  const state = roomManager.room?.state;
+  if (!state) return null;
+  const aliveList = [];
+  state.players.forEach(p => {
+    if (p.alive) aliveList.push(p.sessionId);
+  });
+  if (aliveList.length === 0) {
+    roomManager.spectateTargetId = null;
+    return null;
+  }
+  const curIdx = aliveList.indexOf(roomManager.spectateTargetId);
+  const nextIdx = curIdx === -1 ? 0 : (curIdx + step + aliveList.length) % aliveList.length;
+  roomManager.spectateTargetId = aliveList[nextIdx];
+  return roomManager.spectateTargetId;
+}
 
 const hudScreen = createGameHudScreen(uiRoot, {
   onPause: () => modals.openPause(),
-  onTeleport: () => roomManager.sendTeleport()
+  onTeleport: () => roomManager.sendTeleport(),
+  onCycleSpectate: step => {
+    pickSpectateTarget(step);
+    if (roomManager.room?.state) {
+      hudScreen.render(roomManager.room.state, roomManager.room.sessionId, roomManager.spectateTargetId);
+    }
+  }
 });
 
 const resultScreen = createResultScreen(uiRoot, {
@@ -47,6 +76,7 @@ const resultScreen = createResultScreen(uiRoot, {
 modals.onLeaveMatch(() => roomManager.leaveRoom());
 
 function startPhaserScene(key) {
+  phaserRoot?.classList.toggle('tilt-25d', key === 'GameScene');
   const manager = game.scene;
   for (const s of manager.getScenes(true)) {
     if (s.scene.key !== key) {
@@ -73,6 +103,7 @@ function showScreen(name) {
 
 function switchToLobby() {
   lastPhase = 'lobby';
+  lobbyScreen.resetChat();
   showScreen('lobby');
   startPhaserScene('LobbyScene');
   if (roomManager.room?.state) {
@@ -95,7 +126,12 @@ roomManager.on('stateChange', state => {
       showScreen('hud');
       startPhaserScene('GameScene');
     }
-    hudScreen.render(state, myId);
+    const me = myId ? state.players.get(myId) : null;
+    if (me && !me.alive && state.gameMode === 'win') {
+      const curSpec = roomManager.spectateTargetId ? state.players.get(roomManager.spectateTargetId) : null;
+      if (!curSpec || !curSpec.alive) pickSpectateTarget(0);
+    }
+    hudScreen.render(state, myId, roomManager.spectateTargetId);
   } else if (state.phase === 'ended') {
     if (activeScreen !== 'result') {
       modals.closePause();
@@ -119,6 +155,16 @@ roomManager.on('roomError', msg => {
   lobbyScreen.setError(msg?.message || 'Room error.');
 });
 
+roomManager.on('chatMessage', msg => {
+  lobbyScreen.appendChat(msg);
+});
+
+roomManager.on('powerUpPickup', msg => {
+  if (msg && msg.sessionId === roomManager.room?.sessionId) {
+    hudScreen.showPowerUpToast(msg.kind);
+  }
+});
+
 roomManager.on('left', ({ consented }) => {
   modals.closePause();
   showScreen('menu');
@@ -128,9 +174,18 @@ roomManager.on('left', ({ consented }) => {
   }
 });
 
-// Keep HUD power-up countdown timers smooth at 10Hz during active match
+// Keep HUD power-up & respawn countdown timers smooth at 10Hz when tab is visible
 setInterval(() => {
-  if (activeScreen === 'hud' && roomManager.room?.state) {
-    hudScreen.render(roomManager.room.state, roomManager.room.sessionId);
+  if (!document.hidden && activeScreen === 'hud' && roomManager.room?.state) {
+    hudScreen.render(roomManager.room.state, roomManager.room.sessionId, roomManager.spectateTargetId);
   }
 }, 100);
+
+// Battery optimization: sleep Phaser render loop when phone screen locks or tab is backgrounded
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    game.loop?.sleep();
+  } else {
+    game.loop?.wake();
+  }
+});

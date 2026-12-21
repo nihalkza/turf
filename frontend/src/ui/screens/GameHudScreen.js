@@ -1,42 +1,67 @@
+import { roomManager } from '../../multiplayer/RoomManager.js';
 import { soundManager } from '../../systems/SoundManager.js';
+
+const COLOR_BY_INDEX = {
+  1: '#00d4ff',
+  2: '#a855f7',
+  3: '#22c55e',
+  4: '#f59e0b',
+  5: '#f43f5e'
+};
 
 export function createGameHudScreen(root, actions) {
   const el = document.createElement('section');
   el.id = 'hud-screen';
   el.className = 'screen hidden';
   el.innerHTML = `
-    <div class="hud-top">
-      <div class="hud-player">
-        <div class="hud-pname">
-          <span id="hud-p1-dot" class="color-swatch" style="width:11px;height:11px;background:#00d4ff;"></span>
-          <span id="hud-p1-name">Player 1</span>
+    <div class="hud-top-wrap">
+      <div class="hud-top">
+        <div class="hud-player">
+          <div class="hud-pname">
+            <span id="hud-me-dot" class="color-swatch" style="width:11px;height:11px;background:#00d4ff;"></span>
+            <span id="hud-me-name">You</span>
+          </div>
+          <div id="hud-me-pct" class="hud-pct" style="color:#00d4ff;">0.0%</div>
+          <div id="hud-me-score" class="hud-score">0 pts</div>
         </div>
-        <div id="hud-p1-pct" class="hud-pct" style="color:#00d4ff;">0.0%</div>
-        <div id="hud-p1-score" class="hud-score">0 pts</div>
-      </div>
 
-      <div class="hud-center">
-        <div id="hud-timer" class="hud-timer">03:00</div>
-        <div id="hud-conn" class="conn-pill">
-          <span class="conn-dot"></span>
-          <span id="hud-conn-text">Live</span>
+        <div class="hud-center">
+          <div id="hud-timer" class="hud-timer">03:00</div>
+          <div id="hud-conn" class="conn-pill">
+            <span class="conn-dot"></span>
+            <span id="hud-conn-text">Live</span>
+          </div>
         </div>
-      </div>
 
-      <div class="hud-player right">
-        <div class="hud-pname">
-          <span id="hud-p2-name">Player 2</span>
-          <span id="hud-p2-dot" class="color-swatch" style="width:11px;height:11px;background:#a855f7;"></span>
+        <div class="hud-player right">
+          <div class="hud-pname">
+            <span id="hud-lead-name">Leader</span>
+            <span id="hud-lead-dot" class="color-swatch" style="width:11px;height:11px;background:#a855f7;"></span>
+          </div>
+          <div id="hud-lead-pct" class="hud-pct" style="color:#c084fc;">0.0%</div>
+          <div id="hud-alive-count" class="hud-score">2/2 Alive</div>
         </div>
-        <div id="hud-p2-pct" class="hud-pct" style="color:#c084fc;">0.0%</div>
-        <div id="hud-p2-score" class="hud-score">0 pts</div>
       </div>
+      <div id="tug-bar" class="tug-bar" style="justify-content:flex-start;"></div>
+      <div id="standings-strip" class="standings-strip"></div>
     </div>
 
+    <div id="pu-toast" class="pu-toast hidden"></div>
+    <div id="respawn-banner" class="pu-toast hidden" style="top:50%;transform:translate(-50%,-50%);font-size:0.95rem;padding:12px 20px;border-color:#ef4444;"></div>
+    <div id="spectate-bar" class="pu-toast hidden" style="top:auto;bottom:92px;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 12px;">
+      <button id="spec-prev-btn" class="chip-btn" style="padding:4px 9px;">◀</button>
+      <span id="spec-label">👁️ SPECTATING</span>
+      <button id="spec-next-btn" class="chip-btn" style="padding:4px 9px;">▶</button>
+    </div>
     <div id="countdown-banner" class="countdown-banner hidden">3</div>
 
     <div class="hud-bottom">
-      <div id="powerup-bar" class="powerup-bar"></div>
+      <div style="display:flex;align-items:flex-end;gap:10px;">
+        <div class="minimap-box">
+          <canvas id="hud-minimap" width="100" height="100"></canvas>
+        </div>
+        <div id="powerup-bar" class="powerup-bar"></div>
+      </div>
       <div class="hud-actions">
         <button id="teleport-btn" class="teleport-btn hidden">🌀 TELEPORT</button>
         <button id="pause-btn" class="btn btn-ghost" style="padding:10px 14px;">❚❚</button>
@@ -45,18 +70,68 @@ export function createGameHudScreen(root, actions) {
   `;
   root.appendChild(el);
 
-  const p1Name = el.querySelector('#hud-p1-name');
-  const p1Pct = el.querySelector('#hud-p1-pct');
-  const p1Score = el.querySelector('#hud-p1-score');
-  const p2Name = el.querySelector('#hud-p2-name');
-  const p2Pct = el.querySelector('#hud-p2-pct');
-  const p2Score = el.querySelector('#hud-p2-score');
+  const meDot = el.querySelector('#hud-me-dot');
+  const meName = el.querySelector('#hud-me-name');
+  const mePct = el.querySelector('#hud-me-pct');
+  const meScore = el.querySelector('#hud-me-score');
+
+  const leadDot = el.querySelector('#hud-lead-dot');
+  const leadName = el.querySelector('#hud-lead-name');
+  const leadPct = el.querySelector('#hud-lead-pct');
+  const aliveCountEl = el.querySelector('#hud-alive-count');
+
   const timerEl = el.querySelector('#hud-timer');
   const connPill = el.querySelector('#hud-conn');
   const connText = el.querySelector('#hud-conn-text');
   const puBar = el.querySelector('#powerup-bar');
   const teleportBtn = el.querySelector('#teleport-btn');
   const countdownEl = el.querySelector('#countdown-banner');
+  const mmCanvas = el.querySelector('#hud-minimap');
+  const mmCtx = mmCanvas.getContext('2d');
+  const mmBuf = document.createElement('canvas');
+  mmBuf.width = 100;
+  mmBuf.height = 100;
+  const mmBufCtx = mmBuf.getContext('2d');
+  const mmImgData = mmBufCtx.createImageData(100, 100);
+  const mmPixels = new Uint32Array(mmImgData.data.buffer);
+  // ABGR little-endian packed colors for fast single-pass minimap buffer writes
+  const MM_COLORS = new Uint32Array([
+    0xffe0120b, // 0: #0b12e0? wait -> #0b1120 -> R=0b, G=11, B=20, A=ff => 0xff20110b
+    0xffcca800, // 1: #00a8cc -> R=00, G=a8, B=cc, A=ff => 0xffcca800
+    0xffea3393, // 2: #9333ea -> R=93, G=33, B=ea, A=ff => 0xffea3393
+    0xff4aa316, // 3: #16a34a -> R=16, G=a3, B=4a, A=ff => 0xff4aa316
+    0xff0677d9, // 4: #d97706 -> R=d9, G=77, B=06, A=ff => 0xff0677d9
+    0xff481de1  // 5: #e11d48 -> R=e1, G=1d, B=48, A=ff => 0xff481de1
+  ]);
+  MM_COLORS[0] = 0xff20110b;
+  let lastMmVersion = -1;
+  let lastStandingsKey = '';
+  const tugBar = el.querySelector('#tug-bar');
+  const standingsStrip = el.querySelector('#standings-strip');
+  const puToast = el.querySelector('#pu-toast');
+  const respawnBanner = el.querySelector('#respawn-banner');
+  const spectateBar = el.querySelector('#spectate-bar');
+  const specLabel = el.querySelector('#spec-label');
+  let toastTimer = null;
+
+  el.querySelector('#spec-prev-btn').onclick = () => {
+    soundManager.playClick();
+    actions.onCycleSpectate?.(-1);
+  };
+  el.querySelector('#spec-next-btn').onclick = () => {
+    soundManager.playClick();
+    actions.onCycleSpectate?.(1);
+  };
+
+  const PU_DESCRIPTIONS = {
+    SPEED: '⚡ SPEED BOOST — +45% move speed (5s)',
+    SHIELD: '🛡️ SHIELD — Blocks 1 trail cut (5s)',
+    TELEPORT: '🌀 TELEPORT — Tap button to warp home safely',
+    DOUBLE_CAPTURE: '2X DOUBLE — 2x capture points (8s)',
+    RADAR: '📡 RADAR — Reveals all enemies (6s)',
+    ZOOM_OUT: '🔭 ZOOM OUT — Wide arena camera view (8s)',
+    AREA_BLAST: '💥 2x2 BLAST — Captures expanding circle around you'
+  };
 
   el.querySelector('#pause-btn').onclick = () => {
     soundManager.playClick();
@@ -75,24 +150,68 @@ export function createGameHudScreen(root, actions) {
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   };
 
-  const render = (state, mySessionId) => {
+  const render = (state, mySessionId, spectateTargetId = null) => {
     if (!state) return;
-    timerEl.textContent = formatTimer(state.timeLeft);
+    if (state.gameMode === 'endless') {
+      timerEl.textContent = `♾️ ${formatTimer(state.matchDuration || 0)}`;
+    } else {
+      timerEl.textContent = formatTimer(state.timeLeft);
+    }
 
     const list = [];
     state.players.forEach(p => list.push(p));
-    const p1 = list.find(p => p.playerIndex === 1);
-    const p2 = list.find(p => p.playerIndex === 2);
+    const sorted = [...list].sort((a, b) => b.territoryPct - a.territoryPct);
+    const me = mySessionId ? state.players.get(mySessionId) : sorted[0];
+    const leader = sorted[0];
+    const aliveCount = list.filter(p => p.alive).length;
 
-    if (p1) {
-      p1Name.textContent = `${p1.name}${p1.sessionId === mySessionId ? ' (You)' : ''}`;
-      p1Pct.textContent = `${p1.territoryPct.toFixed(1)}%`;
-      p1Score.textContent = `${p1.score} pts`;
+    if (me) {
+      meDot.style.background = me.color;
+      meName.textContent = me.alive ? `${me.name}` : `${me.name} 💀`;
+      mePct.style.color = me.color;
+      mePct.textContent = `${me.territoryPct.toFixed(1)}%`;
+      meScore.textContent = `${me.score} pts`;
     }
-    if (p2) {
-      p2Name.textContent = `${p2.name}${p2.sessionId === mySessionId ? ' (You)' : ''}`;
-      p2Pct.textContent = `${p2.territoryPct.toFixed(1)}%`;
-      p2Score.textContent = `${p2.score} pts`;
+
+    if (leader) {
+      leadDot.style.background = leader.color;
+      leadName.textContent = `👑 ${leader.name}`;
+      leadPct.style.color = leader.color;
+      leadPct.textContent = `${leader.territoryPct.toFixed(1)}%`;
+    }
+    aliveCountEl.textContent = `${aliveCount}/${list.length} Alive`;
+
+    // Multi-player territory bar & standings strip (only rebuild DOM when values change)
+    const standingsKey = sorted.map(p => `${p.sessionId}:${p.territoryPct.toFixed(1)}:${p.alive ? 1 : 0}`).join('|');
+    if (standingsKey !== lastStandingsKey) {
+      lastStandingsKey = standingsKey;
+      const totalPct = Math.max(0.1, sorted.reduce((acc, p) => acc + Math.max(0, p.territoryPct), 0));
+      tugBar.innerHTML = '';
+      for (const p of sorted) {
+        if (p.territoryPct <= 0) continue;
+        const seg = document.createElement('div');
+        seg.style.height = '100%';
+        seg.style.width = `${(p.territoryPct / totalPct) * 100}%`;
+        seg.style.background = p.color;
+        seg.style.transition = 'width 0.25s ease';
+        tugBar.appendChild(seg);
+      }
+
+      standingsStrip.innerHTML = '';
+      for (const p of sorted) {
+        const pill = document.createElement('span');
+        pill.className = `standing-pill${p.alive ? '' : ' dead'}`;
+        const dot = document.createElement('span');
+        dot.className = 'color-swatch';
+        dot.style.width = '8px';
+        dot.style.height = '8px';
+        dot.style.background = p.color;
+        const txt = document.createElement('span');
+        txt.textContent = `${p.name.slice(0, 8)} ${p.territoryPct.toFixed(1)}%`;
+        pill.appendChild(dot);
+        pill.appendChild(txt);
+        standingsStrip.appendChild(pill);
+      }
     }
 
     if (state.phase === 'countdown') {
@@ -102,7 +221,6 @@ export function createGameHudScreen(root, actions) {
       countdownEl.classList.add('hidden');
     }
 
-    const me = mySessionId ? state.players.get(mySessionId) : null;
     const now = Date.now();
     puBar.innerHTML = '';
 
@@ -114,16 +232,78 @@ export function createGameHudScreen(root, actions) {
         pill.textContent = txt;
         puBar.appendChild(pill);
       };
-      if (me.speedUntil > now) addPill(`⚡ SPEED ${((me.speedUntil - now) / 1000).toFixed(1)}s`, '#facc15');
-      if (me.shieldUntil > now) addPill(`🛡️ SHIELD ${((me.shieldUntil - now) / 1000).toFixed(1)}s`, '#38bdf8');
-      if (me.doubleUntil > now) addPill(`2X CAPTURE ${((me.doubleUntil - now) / 1000).toFixed(1)}s`, '#22c55e');
-      if (me.radarUntil > now) addPill(`📡 RADAR ${((me.radarUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
+      if (me.speedUntil > now) addPill(`⚡ ${((me.speedUntil - now) / 1000).toFixed(1)}s`, '#facc15');
+      if (me.shieldUntil > now) addPill(`🛡️ ${((me.shieldUntil - now) / 1000).toFixed(1)}s`, '#38bdf8');
+      if (me.doubleUntil > now) addPill(`2X ${((me.doubleUntil - now) / 1000).toFixed(1)}s`, '#22c55e');
+      if (me.radarUntil > now) addPill(`📡 ${((me.radarUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
+      if (me.zoomOutUntil > now) addPill(`🔭 ${((me.zoomOutUntil - now) / 1000).toFixed(1)}s`, '#0ea5e9');
 
-      const canTeleport = me.hasTeleport && now >= me.teleportCooldownUntil && state.phase === 'playing';
+      const canTeleport = me.alive && me.hasTeleport && now >= me.teleportCooldownUntil && state.phase === 'playing';
       teleportBtn.classList.toggle('hidden', !canTeleport);
+
+      if (!me.alive && state.phase === 'playing') {
+        if (state.gameMode === 'endless' && me.respawnAt > now) {
+          const secLeft = Math.max(0.1, (me.respawnAt - now) / 1000).toFixed(1);
+          respawnBanner.textContent = `💀 ELIMINATED — Respawning in ${secLeft}s...`;
+          respawnBanner.classList.remove('hidden');
+          spectateBar.classList.add('hidden');
+        } else if (state.gameMode === 'win') {
+          respawnBanner.classList.add('hidden');
+          const specPlayer = spectateTargetId ? state.players.get(spectateTargetId) : null;
+          specLabel.textContent = specPlayer ? `💀 SPECTATING: ${specPlayer.name}` : '💀 ELIMINATED — SPECTATING';
+          spectateBar.classList.remove('hidden');
+        } else {
+          respawnBanner.classList.add('hidden');
+          spectateBar.classList.add('hidden');
+        }
+      } else {
+        respawnBanner.classList.add('hidden');
+        spectateBar.classList.add('hidden');
+      }
     } else {
       teleportBtn.classList.add('hidden');
+      respawnBanner.classList.add('hidden');
+      spectateBar.classList.add('hidden');
     }
+
+    // Draw circular 100x100 minimap using cached territory ImageData (only rebuilds when territoryVersion changes)
+    const grid = roomManager.territoryGrid;
+    const tv = state.territoryVersion || 0;
+    if (grid && tv !== lastMmVersion) {
+      lastMmVersion = tv;
+      for (let i = 0; i < 10000; i++) {
+        mmPixels[i] = MM_COLORS[grid[i]] || MM_COLORS[0];
+      }
+      mmBufCtx.putImageData(mmImgData, 0, 0);
+    }
+
+    mmCtx.clearRect(0, 0, 100, 100);
+    mmCtx.save();
+    mmCtx.beginPath();
+    mmCtx.arc(50, 50, 49, 0, Math.PI * 2);
+    mmCtx.clip();
+    mmCtx.drawImage(mmBuf, 0, 0);
+    if (state.powerUps) {
+      mmCtx.fillStyle = '#facc15';
+      for (let i = 0; i < state.powerUps.length; i++) {
+        const pu = state.powerUps[i];
+        if (pu) mmCtx.fillRect(pu.gx - 1, pu.gy - 1, 3, 3);
+      }
+    }
+    state.players.forEach(p => {
+      if (!p.alive) return;
+      const px = Math.max(2, Math.min(97, p.x / 20));
+      const py = Math.max(2, Math.min(97, p.y / 20));
+      mmCtx.fillStyle = '#ffffff';
+      mmCtx.beginPath();
+      mmCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+      mmCtx.fill();
+      mmCtx.fillStyle = p.color || '#00d4ff';
+      mmCtx.beginPath();
+      mmCtx.arc(px, py, 2.2, 0, Math.PI * 2);
+      mmCtx.fill();
+    });
+    mmCtx.restore();
   };
 
   const setConnectionStatus = status => {
@@ -148,6 +328,14 @@ export function createGameHudScreen(root, actions) {
       countdownEl.textContent = 'GO!';
       countdownEl.classList.remove('hidden');
       setTimeout(() => countdownEl.classList.add('hidden'), 750);
+    },
+    showPowerUpToast: kind => {
+      const msg = PU_DESCRIPTIONS[kind];
+      if (!msg) return;
+      puToast.textContent = msg;
+      puToast.classList.remove('hidden');
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => puToast.classList.add('hidden'), 2600);
     }
   };
 }

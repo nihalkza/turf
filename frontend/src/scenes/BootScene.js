@@ -5,6 +5,10 @@ export class BootScene extends Phaser.Scene {
     super('BootScene');
   }
 
+  preload() {
+    this.load.image('arena-bg', './bg.avif');
+  }
+
   create() {
     // Generate crisp glowing spark texture for particle bursts without external image assets
     const gfx = this.make.graphics({ x: 0, y: 0, add: false });

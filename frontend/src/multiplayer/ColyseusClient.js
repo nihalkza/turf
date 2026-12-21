@@ -45,6 +45,13 @@ export class ColyseusClientWrapper {
   async reconnect(token) {
     return this.client.reconnect(token);
   }
+
+  async fetchOpenRooms() {
+    const res = await fetch(`${HTTP_SERVER_URL}/api/open-rooms`);
+    if (!res.ok) return [];
+    const data = await res.json().catch(() => ({}));
+    return Array.isArray(data.rooms) ? data.rooms : [];
+  }
 }
 
 export const colyseusClient = new ColyseusClientWrapper();

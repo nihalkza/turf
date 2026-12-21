@@ -108,10 +108,10 @@ export function createResultScreen(root, actions) {
 
     if (list.length < 2) {
       rematchBtn.disabled = true;
-      rematchBtn.textContent = 'OPPONENT LEFT';
+      rematchBtn.textContent = 'WAITING FOR PLAYERS';
     } else {
       rematchBtn.disabled = meReady;
-      rematchBtn.textContent = meReady ? `WAITING FOR OPPONENT (${readyCount}/2)` : `REMATCH (${readyCount}/2)`;
+      rematchBtn.textContent = meReady ? `WAITING (${readyCount}/${list.length})` : `REMATCH (${readyCount}/${list.length})`;
     }
   };
 

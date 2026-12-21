@@ -3,7 +3,9 @@ const POWERUP_META = {
   SHIELD: { color: 0x38bdf8, icon: '🛡️' },
   TELEPORT: { color: 0xc084fc, icon: '🌀' },
   DOUBLE_CAPTURE: { color: 0x22c55e, icon: '2X' },
-  RADAR: { color: 0xf43f5e, icon: '📡' }
+  RADAR: { color: 0xf43f5e, icon: '📡' },
+  ZOOM_OUT: { color: 0x0ea5e9, icon: '🔭' },
+  AREA_BLAST: { color: 0xf97316, icon: '💥' }
 };
 
 export class PowerUpEntity {
@@ -12,12 +14,12 @@ export class PowerUpEntity {
     const meta = POWERUP_META[item.kind] || POWERUP_META.SPEED;
 
     this.container = scene.add.container(item.x, item.y).setDepth(6);
-    this.ring = scene.add.circle(0, 0, 18, meta.color, 0.25);
-    this.ring.setStrokeStyle(2.5, meta.color, 0.9);
+    this.ring = scene.add.circle(0, 0, 22, meta.color, 0.28);
+    this.ring.setStrokeStyle(3, meta.color, 0.95);
     this.label = scene.add
       .text(0, 0, meta.icon, {
         fontFamily: 'Inter, sans-serif',
-        fontSize: '16px',
+        fontSize: '20px',
         fontStyle: 'bold',
         color: '#ffffff'
       })

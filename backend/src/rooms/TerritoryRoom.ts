@@ -11,6 +11,9 @@ import { InputRateLimiter, normalizeInputVector, sanitizeName } from '../utils/V
 
 const MATCH_DURATION_SEC = 180;
 const TICK_MS = 50; // 20 Hz authoritative simulation
+const MAX_PLAYERS = 5;
+const MIN_PLAYERS_TO_START = 2;
+const PLAYER_COLORS = ['#00d4ff', '#a855f7', '#22c55e', '#f59e0b', '#f43f5e'];
 
 export class TerritoryRoom extends Room<GameState> {
   private static activeCodes = new Set<string>();
@@ -21,12 +24,21 @@ export class TerritoryRoom extends Room<GameState> {
   private powerUps = new PowerUpSystem();
   private scores = new ScoreSystem();
   private rateLimiter = new InputRateLimiter(45, 1000);
+  private chatLimiter = new InputRateLimiter(8, 5000);
 
   private lastTickAt = Date.now();
   private countdownAccum = 0;
+  private pendingFinish: { at: number; winnerSessionId: string; reason: string; isDraw: boolean } | null = null;
+  private pendingBlasts: Array<{
+    sessionId: string;
+    ownerIndex: number;
+    x: number;
+    y: number;
+    stages: Array<{ at: number; rCells: number }>;
+  }> = [];
 
   onCreate(options: { roomCode?: string } = {}): void {
-    this.maxClients = 2;
+    this.maxClients = MAX_PLAYERS;
     this.autoDispose = true;
 
     const state = new GameState();
@@ -37,9 +49,9 @@ export class TerritoryRoom extends Room<GameState> {
     TerritoryRoom.activeCodes.add(code);
     state.roomCode = code;
     this.setState(state);
-    this.setMetadata({ roomCode: code });
+    this.syncRoomMetadata();
 
-    this.territory.reset();
+    this.territory.reset([1, 2]);
     this.scores.reset();
 
     this.onMessage('ready', (client, payload: { ready?: boolean } = {}) => {
@@ -49,22 +61,41 @@ export class TerritoryRoom extends Room<GameState> {
       player.ready = typeof payload.ready === 'boolean' ? payload.ready : !player.ready;
     });
 
+    this.onMessage('setGameMode', (client, payload: { mode?: unknown } = {}) => {
+      if (client.sessionId !== this.state.hostSessionId) return;
+      if (this.state.phase !== 'lobby') return;
+      if (payload.mode === 'win' || payload.mode === 'endless') {
+        this.state.gameMode = payload.mode;
+        this.syncRoomMetadata();
+      }
+    });
+
+    // Host can start anytime as soon as at least 2 players have joined
     this.onMessage('startMatch', client => {
       if (client.sessionId !== this.state.hostSessionId) return;
       if (this.state.phase !== 'lobby') return;
-      if (this.state.players.size !== 2) {
-        client.send('roomError', { message: 'Need 2 players to start the match.' });
-        return;
-      }
-      let allReady = true;
-      this.state.players.forEach(p => {
-        if (!p.ready) allReady = false;
-      });
-      if (!allReady) {
-        client.send('roomError', { message: 'Both players must be ready.' });
+      if (this.state.players.size < MIN_PLAYERS_TO_START) {
+        client.send('roomError', { message: `Need at least ${MIN_PLAYERS_TO_START} players to start.` });
         return;
       }
       this.beginMatchCountdown();
+    });
+
+    this.onMessage('chat', (client, payload: { text?: unknown } = {}) => {
+      if (!this.chatLimiter.allow(client.sessionId)) return;
+      const player = this.state.players.get(client.sessionId);
+      if (!player) return;
+      const raw = typeof payload.text === 'string' ? payload.text : '';
+      const text = raw.replace(/[<>&`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!text) return;
+
+      this.broadcast('chatMessage', {
+        sessionId: player.sessionId,
+        name: player.name,
+        color: player.color,
+        text,
+        ts: Date.now()
+      });
     });
 
     this.onMessage('input', (client, payload: { dx?: unknown; dy?: unknown } = {}) => {
@@ -91,7 +122,7 @@ export class TerritoryRoom extends Room<GameState> {
       const fromY = player.y;
       player.hasTeleport = false;
       player.teleportCooldownUntil = now + POWERUP_DURATIONS_MS.TELEPORT_COOLDOWN;
-      player.trail.clear();
+      this.territory.clearPlayerTrail(player);
       this.movement.initPlayer(player, dest.x, dest.y, player.angle);
 
       this.broadcast('teleportFx', {
@@ -110,13 +141,13 @@ export class TerritoryRoom extends Room<GameState> {
       if (!player) return;
       player.ready = true;
 
-      if (this.state.players.size === 2) {
+      if (this.state.players.size >= MIN_PLAYERS_TO_START) {
         let allReady = true;
         this.state.players.forEach(p => {
           if (!p.ready) allReady = false;
         });
-        if (allReady) {
-          this.beginMatchCountdown();
+        if (allReady || client.sessionId === this.state.hostSessionId) {
+          if (allReady) this.beginMatchCountdown();
         }
       }
     });
@@ -132,8 +163,8 @@ export class TerritoryRoom extends Room<GameState> {
   }
 
   onAuth(_client: Client, options: { create?: boolean; roomCode?: string } = {}): boolean {
-    if (this.clients.length >= 2) {
-      throw new ServerError(409, 'Room is already full (2/2 players).');
+    if (this.clients.length >= MAX_PLAYERS) {
+      throw new ServerError(409, `Room is already full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`);
     }
     if (!options.create) {
       const supplied = normalizeRoomCode(options.roomCode);
@@ -147,16 +178,19 @@ export class TerritoryRoom extends Room<GameState> {
   onJoin(client: Client, options: { name?: string } = {}): void {
     const usedIndices = new Set<number>();
     this.state.players.forEach(p => usedIndices.add(p.playerIndex));
-    const playerIndex = usedIndices.has(1) ? 2 : 1;
+    let playerIndex = 1;
+    while (usedIndices.has(playerIndex) && playerIndex <= MAX_PLAYERS) {
+      playerIndex++;
+    }
 
     const player = new PlayerState();
     player.sessionId = client.sessionId;
     player.playerIndex = playerIndex;
     player.name = sanitizeName(options.name, `Player ${playerIndex}`);
-    player.color = playerIndex === 1 ? '#00d4ff' : '#a855f7';
+    player.color = PLAYER_COLORS[(playerIndex - 1) % PLAYER_COLORS.length] || '#00d4ff';
     player.ready = false;
     player.connected = true;
-    player.alive = true;
+    player.alive = this.state.phase === 'lobby';
 
     const start = this.territory.getStartPosition(playerIndex);
     this.movement.initPlayer(player, start.x, start.y, start.angle);
@@ -165,8 +199,15 @@ export class TerritoryRoom extends Room<GameState> {
     if (!this.state.hostSessionId) {
       this.state.hostSessionId = client.sessionId;
     }
+    this.syncRoomMetadata();
 
-    this.scores.updateScores(this.state, this.territory);
+    if (this.state.phase === 'lobby') {
+      const activeIndices: number[] = [];
+      this.state.players.forEach(p => activeIndices.push(p.playerIndex));
+      this.territory.reset(activeIndices);
+      this.state.territoryVersion++;
+      this.scores.updateScores(this.state, this.territory);
+    }
 
     client.send('territorySync', {
       rle: this.territory.encodeRle(),
@@ -196,14 +237,35 @@ export class TerritoryRoom extends Room<GameState> {
     }
 
     this.rateLimiter.remove(client.sessionId);
+    this.chatLimiter.remove(client.sessionId);
     this.movement.removePlayer(client.sessionId);
 
     if (inActiveMatch) {
+      player.alive = false;
+      this.territory.clearPlayerTrail(player);
+      const cleared = this.territory.clearPlayerTerritory(player.playerIndex);
+      if (cleared.length > 0) {
+        this.state.territoryVersion++;
+        this.broadcast('territoryDelta', {
+          ownerIndex: 0,
+          cells: [],
+          clearedCells: cleared,
+          version: this.state.territoryVersion,
+          doubleActive: false
+        });
+      }
       this.state.players.delete(client.sessionId);
-      const opponent = this.getFirstConnectedPlayer();
-      if (opponent) {
-        this.finishMatch(opponent.sessionId, `${player.name} disconnected from the match.`, false);
-      } else {
+      if (this.state.hostSessionId === client.sessionId) {
+        const nextHost = this.getFirstConnectedPlayer();
+        this.state.hostSessionId = nextHost ? nextHost.sessionId : '';
+      }
+
+      const alivePlayers = this.getAlivePlayers();
+      if (alivePlayers.length === 1) {
+        const survivor = alivePlayers[0]!;
+        this.scores.updateScores(this.state, this.territory);
+        this.finishMatch(survivor.sessionId, `${player.name} left — ${survivor.name} is the last survivor!`, false);
+      } else if (alivePlayers.length === 0) {
         this.state.phase = 'ended';
       }
       return;
@@ -214,9 +276,17 @@ export class TerritoryRoom extends Room<GameState> {
       const nextHost = this.getFirstConnectedPlayer();
       this.state.hostSessionId = nextHost ? nextHost.sessionId : '';
     }
-    this.state.players.forEach(p => {
-      p.ready = false;
-    });
+    if (this.state.phase === 'lobby') {
+      const activeIndices: number[] = [];
+      this.state.players.forEach(p => {
+        p.ready = false;
+        activeIndices.push(p.playerIndex);
+      });
+      this.territory.reset(activeIndices);
+      this.state.territoryVersion++;
+      this.scores.updateScores(this.state, this.territory);
+    }
+    this.syncRoomMetadata();
   }
 
   onDispose(): void {
@@ -224,7 +294,9 @@ export class TerritoryRoom extends Room<GameState> {
   }
 
   private beginMatchCountdown(): void {
-    this.territory.reset();
+    const activeIndices: number[] = [];
+    this.state.players.forEach(p => activeIndices.push(p.playerIndex));
+    this.territory.reset(activeIndices);
     this.scores.reset();
     this.state.powerUps.clear();
     this.state.territoryVersion++;
@@ -234,11 +306,14 @@ export class TerritoryRoom extends Room<GameState> {
     this.state.winnerColor = '';
     this.state.winnerReason = '';
     this.state.isDraw = false;
-    this.state.timeLeft = MATCH_DURATION_SEC;
+    this.state.timeLeft = this.state.gameMode === 'win' ? MATCH_DURATION_SEC : 0;
     this.state.matchDuration = 0;
     this.state.countdown = 3;
     this.countdownAccum = 0;
+    this.pendingFinish = null;
+    this.pendingBlasts = [];
     this.state.phase = 'countdown';
+    this.syncRoomMetadata();
 
     const now = Date.now();
     this.powerUps.reset(now);
@@ -247,7 +322,8 @@ export class TerritoryRoom extends Room<GameState> {
       p.alive = true;
       p.ready = false;
       p.kills = 0;
-      p.trail.clear();
+      p.respawnAt = 0;
+      this.territory.clearPlayerTrail(p);
       p.speedUntil = 0;
       p.shieldUntil = 0;
       p.doubleUntil = 0;
@@ -290,30 +366,104 @@ export class TerritoryRoom extends Room<GameState> {
 
     if (this.state.phase !== 'playing') return;
 
-    this.state.timeLeft = Math.max(0, this.state.timeLeft - dt);
+    if (this.pendingFinish) {
+      if (now >= this.pendingFinish.at) {
+        const pf = this.pendingFinish;
+        this.pendingFinish = null;
+        this.finishMatch(pf.winnerSessionId, pf.reason, pf.isDraw);
+      }
+      return;
+    }
+
+    if (this.state.gameMode === 'win') {
+      this.state.timeLeft = Math.max(0, this.state.timeLeft - dt);
+    }
     this.state.matchDuration += dt;
 
     const playerList: PlayerState[] = [];
     this.state.players.forEach(p => playerList.push(p));
 
-    if (playerList.length < 2) return;
-    const p1 = playerList[0];
-    const p2 = playerList[1];
+    // Endless Mode: respawn eliminated players after 3-second countdown
+    if (this.state.gameMode === 'endless') {
+      const aliveNow = this.getAlivePlayers();
+      for (const pl of playerList) {
+        if (!pl.alive && pl.connected && pl.respawnAt > 0 && now >= pl.respawnAt) {
+          pl.respawnAt = 0;
+          pl.alive = true;
+          pl.speedUntil = 0;
+          pl.shieldUntil = 0;
+          pl.doubleUntil = 0;
+          pl.radarUntil = 0;
+          pl.hasTeleport = false;
+          this.territory.clearPlayerTrail(pl);
+          const spawn = this.territory.spawnAtEmptyArea(pl.playerIndex, aliveNow);
+          this.movement.initPlayer(pl, spawn.x, spawn.y, spawn.angle);
+          this.state.territoryVersion++;
+          this.scores.updateScores(this.state, this.territory);
+          this.broadcast('territoryDelta', {
+            ownerIndex: pl.playerIndex,
+            cells: spawn.cells,
+            clearedCells: [],
+            version: this.state.territoryVersion,
+            doubleActive: false
+          });
+          this.broadcast('playerRespawned', {
+            sessionId: pl.sessionId,
+            x: spawn.x,
+            y: spawn.y,
+            color: pl.color
+          });
+        }
+      }
+    }
 
-    // 1. Step movement
-    this.movement.stepPlayer(p1, dt, now);
-    this.movement.stepPlayer(p2, dt, now);
+    // 1. Step movement for all alive players
+    for (const pl of playerList) {
+      if (pl.alive) this.movement.stepPlayer(pl, dt, now);
+    }
 
     // 2. Process territory & trail updates
     let territoryChanged = false;
+    let lastCapturer: PlayerState | null = null;
+
+    // Process staged 0.5 -> 1 -> 1.5 -> 2 AREA_BLAST circle captures
+    for (let i = this.pendingBlasts.length - 1; i >= 0; i--) {
+      const blast = this.pendingBlasts[i]!;
+      const ownerPlayer = this.state.players.get(blast.sessionId);
+      if (!ownerPlayer || !ownerPlayer.alive) {
+        this.pendingBlasts.splice(i, 1);
+        continue;
+      }
+      while (blast.stages.length > 0 && now >= blast.stages[0]!.at) {
+        const st = blast.stages.shift()!;
+        const captured = this.territory.claimCircle(blast.ownerIndex, blast.x, blast.y, st.rCells);
+        if (captured.length > 0) {
+          territoryChanged = true;
+          lastCapturer = ownerPlayer;
+          this.state.territoryVersion++;
+          this.scores.addCaptureBonus(ownerPlayer, captured.length, now);
+          this.broadcast('territoryDelta', {
+            ownerIndex: blast.ownerIndex,
+            cells: captured,
+            clearedCells: [],
+            version: this.state.territoryVersion,
+            doubleActive: ownerPlayer.doubleUntil > now
+          });
+        }
+      }
+      if (blast.stages.length === 0) {
+        this.pendingBlasts.splice(i, 1);
+      }
+    }
+
     for (const pl of playerList) {
       if (!pl.alive) continue;
-      const opp = pl === p1 ? p2 : p1;
       const { gx, gy } = this.territory.worldToGrid(pl.x, pl.y);
-      const capture = this.territory.processPlayerStep(pl, opp, gx, gy);
+      const capture = this.territory.processPlayerStep(pl, playerList, gx, gy);
 
       if (capture && capture.capturedCells.length > 0) {
         territoryChanged = true;
+        lastCapturer = pl;
         this.state.territoryVersion++;
         this.scores.addCaptureBonus(pl, capture.capturedCells.length, now);
         this.broadcast('territoryDelta', {
@@ -323,17 +473,51 @@ export class TerritoryRoom extends Room<GameState> {
           version: this.state.territoryVersion,
           doubleActive: pl.doubleUntil > now
         });
-
-        if (capture.opponentCellCount === 0) {
-          this.scores.updateScores(this.state, this.territory);
-          this.finishMatch(pl.sessionId, `${pl.name} conquered 100% of ${opp.name}'s territory!`, false);
-          return;
-        }
       }
     }
 
     if (territoryChanged) {
       this.scores.updateScores(this.state, this.territory);
+
+      // Early 100% win check (in both Win Mode and Endless Mode)
+      for (const pl of playerList) {
+        if (pl.alive && pl.territoryPct >= 99.5) {
+          this.finishMatch(pl.sessionId, `${pl.name} conquered 100% of the arena!`, false);
+          return;
+        }
+      }
+
+      // Eliminate any alive player whose territory reached 0 cells (base swallowed)
+      for (const opp of playerList) {
+        if (opp.alive && this.territory.countCells(opp.playerIndex) === 0) {
+          opp.alive = false;
+          this.territory.clearPlayerTrail(opp);
+          if (lastCapturer && lastCapturer !== opp) lastCapturer.kills += 1;
+          if (this.state.gameMode === 'endless') {
+            opp.respawnAt = now + 3000;
+          }
+          this.broadcast('playerEliminated', {
+            loserSessionId: opp.sessionId,
+            winnerSessionId: lastCapturer && lastCapturer !== opp ? lastCapturer.sessionId : '',
+            x: opp.x,
+            y: opp.y,
+            color: opp.color
+          });
+        }
+      }
+      if (this.state.gameMode === 'win') {
+        const survivors = this.getAlivePlayers();
+        if (survivors.length === 1) {
+          const winner = survivors[0]!;
+          this.pendingFinish = {
+            at: now + 2200,
+            winnerSessionId: winner.sessionId,
+            reason: `${winner.name} conquered the last rival's base!`,
+            isDraw: false
+          };
+          return;
+        }
+      }
     }
 
     // 3. Collision & elimination checks
@@ -342,7 +526,7 @@ export class TerritoryRoom extends Room<GameState> {
       if (collision.shieldBlockedSessionId) {
         const shielded = this.state.players.get(collision.shieldBlockedSessionId);
         if (shielded) {
-          shielded.shieldUntil = 0; // Shield consumed on block
+          shielded.shieldUntil = 0;
           this.broadcast('shieldDeflect', {
             sessionId: shielded.sessionId,
             x: shielded.x,
@@ -350,24 +534,58 @@ export class TerritoryRoom extends Room<GameState> {
           });
         }
       } else if (collision.isDraw) {
-        this.scores.updateScores(this.state, this.territory);
-        this.finishMatch('', collision.reason, true);
-        return;
+        const survivors = this.getAlivePlayers();
+        if (survivors.length <= 2) {
+          this.scores.updateScores(this.state, this.territory);
+          this.finishMatch('', collision.reason, true);
+          return;
+        }
       } else {
         const loser = this.state.players.get(collision.loserSessionId);
         const winner = this.state.players.get(collision.winnerSessionId);
-        if (loser) loser.alive = false;
+        if (loser) {
+          loser.alive = false;
+          this.territory.clearPlayerTrail(loser);
+          if (this.state.gameMode === 'endless') {
+            loser.respawnAt = now + 3000;
+          }
+          const cleared = this.territory.clearPlayerTerritory(loser.playerIndex);
+          if (cleared.length > 0) {
+            this.state.territoryVersion++;
+            this.broadcast('territoryDelta', {
+              ownerIndex: 0,
+              cells: [],
+              clearedCells: cleared,
+              version: this.state.territoryVersion,
+              doubleActive: false
+            });
+          }
+        }
         if (winner) winner.kills += 1;
         this.scores.updateScores(this.state, this.territory);
         this.broadcast('playerEliminated', {
           loserSessionId: collision.loserSessionId,
           winnerSessionId: collision.winnerSessionId,
+          winnerName: winner ? winner.name : '',
           x: loser ? loser.x : 0,
           y: loser ? loser.y : 0,
+          cutX: winner ? winner.x : (loser ? loser.x : 0),
+          cutY: winner ? winner.y : (loser ? loser.y : 0),
           color: loser ? loser.color : '#ffffff'
         });
-        this.finishMatch(collision.winnerSessionId, collision.reason, false);
-        return;
+
+        if (this.state.gameMode === 'win') {
+          const survivors = this.getAlivePlayers();
+          if (survivors.length === 1) {
+            this.pendingFinish = {
+              at: now + 2200,
+              winnerSessionId: survivors[0]!.sessionId,
+              reason: collision.reason,
+              isDraw: false
+            };
+            return;
+          }
+        }
       }
     }
 
@@ -380,22 +598,51 @@ export class TerritoryRoom extends Room<GameState> {
         x: puEvent.x,
         y: puEvent.y
       });
+      if (puEvent.kind === 'AREA_BLAST' && typeof puEvent.x === 'number' && typeof puEvent.y === 'number') {
+        const bx = puEvent.pickedUpBy.x;
+        const by = puEvent.pickedUpBy.y;
+        this.pendingBlasts.push({
+          sessionId: puEvent.pickedUpBy.sessionId,
+          ownerIndex: puEvent.pickedUpBy.playerIndex,
+          x: bx,
+          y: by,
+          stages: [
+            { at: now + 150, rCells: 1.25 },
+            { at: now + 360, rCells: 2.5 },
+            { at: now + 570, rCells: 3.75 },
+            { at: now + 780, rCells: 5.0 }
+          ]
+        });
+        this.broadcast('areaBlastFx', {
+          sessionId: puEvent.pickedUpBy.sessionId,
+          x: bx,
+          y: by,
+          color: puEvent.pickedUpBy.color,
+          maxRadius: 100,
+          durationMs: 840
+        });
+      }
     }
 
-    // 5. Match timer expiration
-    if (this.state.timeLeft <= 0) {
+    // 5. Match timer expiration (Win Mode only)
+    if (this.state.gameMode === 'win' && this.state.timeLeft <= 0) {
       this.scores.updateScores(this.state, this.territory);
-      if (Math.abs(p1.territoryPct - p2.territoryPct) < 0.005) {
-        this.finishMatch('', "Time's up! Equal territory — DRAW!", true);
+      const candidates = this.getAlivePlayers();
+      const pool = candidates.length > 0 ? candidates : playerList;
+      pool.sort((a, b) => b.territoryPct - a.territoryPct);
+      const top = pool[0];
+      const second = pool[1];
+      if (!top || (second && Math.abs(top.territoryPct - second.territoryPct) < 0.005)) {
+        this.finishMatch('', "Time's up! Equal top territory — DRAW!", true);
       } else {
-        const winner = p1.territoryPct > p2.territoryPct ? p1 : p2;
-        this.finishMatch(winner.sessionId, `Time's up! ${winner.name} controlled more territory!`, false);
+        this.finishMatch(top.sessionId, `Time's up! ${top.name} controlled the most territory!`, false);
       }
     }
   }
 
   private finishMatch(winnerSessionId: string, reason: string, isDraw: boolean): void {
     this.state.phase = 'ended';
+    this.syncRoomMetadata();
     this.state.isDraw = isDraw;
     this.state.winnerSessionId = isDraw ? '' : winnerSessionId;
     const winner = winnerSessionId ? this.state.players.get(winnerSessionId) : undefined;
@@ -414,6 +661,24 @@ export class TerritoryRoom extends Room<GameState> {
       reason,
       duration: Math.round(this.state.matchDuration)
     });
+  }
+
+  private syncRoomMetadata(): void {
+    const host = this.state.hostSessionId ? this.state.players.get(this.state.hostSessionId) : undefined;
+    this.setMetadata({
+      roomCode: this.state.roomCode,
+      hostName: host ? host.name : 'Host',
+      gameMode: this.state.gameMode,
+      phase: this.state.phase
+    });
+  }
+
+  private getAlivePlayers(): PlayerState[] {
+    const out: PlayerState[] = [];
+    this.state.players.forEach(p => {
+      if (p.alive) out.push(p);
+    });
+    return out;
   }
 
   private getFirstConnectedPlayer(): PlayerState | undefined {

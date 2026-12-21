@@ -2,7 +2,8 @@ import { ArraySchema, MapSchema, Schema, type } from '@colyseus/schema';
 import { PlayerState } from './PlayerState';
 
 export type MatchPhase = 'lobby' | 'countdown' | 'playing' | 'ended';
-export type PowerUpType = 'SPEED' | 'SHIELD' | 'TELEPORT' | 'DOUBLE_CAPTURE' | 'RADAR';
+export type GameMode = 'win' | 'endless';
+export type PowerUpType = 'SPEED' | 'SHIELD' | 'TELEPORT' | 'DOUBLE_CAPTURE' | 'RADAR' | 'ZOOM_OUT' | 'AREA_BLAST';
 
 export class PowerUpItem extends Schema {
   @type('string') id: string = '';
@@ -17,6 +18,7 @@ export class GameState extends Schema {
   @type('string') roomCode: string = '';
   @type('string') hostSessionId: string = '';
   @type('string') phase: MatchPhase = 'lobby';
+  @type('string') gameMode: GameMode = 'win';
   @type('uint8') countdown: number = 3;
   @type('float32') timeLeft: number = 180;
   @type('float32') matchDuration: number = 0;

@@ -5,6 +5,7 @@ export const CELL_SIZE = 20;
 export const ARENA_PIXELS = GRID_SIZE * CELL_SIZE; // 2000 x 2000
 export const BASE_SPEED = 220;
 export const SPEED_BOOST_MULT = 1.45;
+export const BOUNDARY_SPEED_MULT = 1.24;
 export const TURN_SPEED = 11.5; // rad/s for responsive steering without instant 180 self-kill
 
 function normalizeAngle(a: number): number {
@@ -39,6 +40,7 @@ export class MovementSystem {
     if (!player.alive) return;
 
     this.prevPositions.set(player.sessionId, { x: player.x, y: player.y });
+    if (player.freezeUntil > now) return;
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
@@ -50,15 +52,34 @@ export class MovementSystem {
     player.dirX = Math.cos(player.angle);
     player.dirY = Math.sin(player.angle);
 
-    const speedMult = player.speedUntil > now ? SPEED_BOOST_MULT : 1.0;
+    const center = ARENA_PIXELS * 0.5;
+    const maxR = center - CELL_SIZE * 0.8;
+    const curDist = Math.hypot(player.x - center, player.y - center);
+    const nearBoundary = curDist >= maxR - CELL_SIZE * 1.4;
+    const speedMult = (player.speedUntil > now ? SPEED_BOOST_MULT : 1.0) * (nearBoundary ? BOUNDARY_SPEED_MULT : 1.0);
     const speed = BASE_SPEED * speedMult;
 
-    const half = CELL_SIZE * 0.5;
-    const minBound = half;
-    const maxBound = ARENA_PIXELS - half;
+    let nx = player.x + player.dirX * speed * dt;
+    let ny = player.y + player.dirY * speed * dt;
+    const dx = nx - center;
+    const dy = ny - center;
+    const dist = Math.hypot(dx, dy);
+    if (dist >= maxR && dist > 0) {
+      nx = center + (dx / dist) * maxR;
+      ny = center + (dy / dist) * maxR;
 
-    player.x = Math.max(minBound, Math.min(maxBound, player.x + player.dirX * speed * dt));
-    player.y = Math.max(minBound, Math.min(maxBound, player.y + player.dirY * speed * dt));
+      // Auto-steer smoothly along the circular boundary tangent so the player never gets stuck
+      const radialAng = Math.atan2(dy, dx);
+      const t1 = normalizeAngle(radialAng + Math.PI * 0.5);
+      const t2 = normalizeAngle(radialAng - Math.PI * 0.5);
+      const tangent = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle)) ? t1 : t2;
+      player.angle = normalizeAngle(player.angle + normalizeAngle(tangent - player.angle) * Math.min(1, dt * 14));
+      player.dirX = Math.cos(player.angle);
+      player.dirY = Math.sin(player.angle);
+      this.targetAngles.set(player.sessionId, tangent);
+    }
+    player.x = nx;
+    player.y = ny;
   }
 
   removePlayer(sessionId: string): void {

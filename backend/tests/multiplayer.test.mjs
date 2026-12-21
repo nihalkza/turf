@@ -65,7 +65,14 @@ test('TERRITORY THIEF 1v1 full multiplayer lifecycle', async () => {
     assert.match(code, /^[A-HJ-NP-Z2-9]{6}$/);
     assert.ok(r1Sync && Array.isArray(r1Sync.rle));
 
-    // 3. Player 2 validates room code and joins
+    // Verify open-rooms endpoint lists created room with hostName & player count
+    const openRes = await fetch(`${HTTP_URL}/api/open-rooms`);
+    assert.equal(openRes.status, 200);
+    const openData = await openRes.json();
+    const listed = openData.rooms.find(r => r.roomCode === code);
+    assert.ok(listed && listed.hostName === 'Alpha' && listed.players === 1 && listed.maxPlayers === 5);
+
+    // 3. Up to 5 players can join via room code; 6th player is rejected
     const lookupRes = await fetch(`${HTTP_URL}/api/rooms/${code}`);
     assert.equal(lookupRes.status, 200);
     const lookupData = await lookupRes.json();
@@ -74,21 +81,50 @@ test('TERRITORY THIEF 1v1 full multiplayer lifecycle', async () => {
     const client2 = new Colyseus.Client(WS_URL);
     const room2 = await client2.joinById(lookupData.roomId, { create: false, roomCode: code, name: 'Bravo' });
     room2.onMessage('territorySync', () => {});
-    await sleep(200);
-    assert.equal(room1.state.players.size, 2);
 
-    // 4. Third player must be rejected (HTTP 409 + Colyseus maxClients/onAuth)
+    // Test lobby group chat broadcast
+    let chatReceived = null;
+    room2.onMessage('chatMessage', m => { chatReceived = m; });
+    room1.send('chat', { text: 'Ready up! ⚡' });
+    await sleep(150);
+    assert.ok(chatReceived && chatReceived.text === 'Ready up! ⚡' && chatReceived.name === 'Alpha');
+
+    // Join players 3, 4, 5
+    const extraRooms = [];
+    for (const n of ['Charlie', 'Delta', 'Echo']) {
+      const c = new Colyseus.Client(WS_URL);
+      const r = await c.joinById(lookupData.roomId, { create: false, roomCode: code, name: n });
+      r.onMessage('territorySync', () => {});
+      extraRooms.push(r);
+    }
+    await sleep(200);
+    assert.equal(room1.state.players.size, 5);
+
+    // 6th player must be rejected (HTTP 409 + Colyseus maxClients/onAuth)
     const fullLookup = await fetch(`${HTTP_URL}/api/rooms/${code}`);
     assert.equal(fullLookup.status, 409);
-    const client3 = new Colyseus.Client(WS_URL);
+    const client6 = new Colyseus.Client(WS_URL);
     await assert.rejects(async () => {
-      await client3.joinById(lookupData.roomId, { create: false, roomCode: code, name: 'Charlie' });
+      await client6.joinById(lookupData.roomId, { create: false, roomCode: code, name: 'Foxtrot' });
     });
 
-    // 5. Ready + Start Match + 3..2..1..GO countdown
-    room1.send('ready', { ready: true });
-    room2.send('ready', { ready: true });
+    // Leave extra 3 players so 2 remain, then host switches mode and starts anytime
+    for (const r of extraRooms) await r.leave(true);
     await sleep(150);
+    assert.equal(room1.state.players.size, 2);
+
+    // Non-host cannot change gameMode; host can switch between 'endless' and 'win'
+    room2.send('setGameMode', { mode: 'endless' });
+    await sleep(100);
+    assert.equal(room1.state.gameMode, 'win', 'Non-host must not change gameMode');
+    room1.send('setGameMode', { mode: 'endless' });
+    await sleep(100);
+    assert.equal(room1.state.gameMode, 'endless', 'Host must be able to set endless mode');
+    room1.send('setGameMode', { mode: 'win' });
+    await sleep(100);
+    assert.equal(room1.state.gameMode, 'win');
+
+    // 5. Host starts match immediately with >= 2 players (even without ready)
     room1.send('startMatch');
     await waitForPhase(room1, 'countdown', 2000);
     await waitForPhase(room1, 'playing', 5000);

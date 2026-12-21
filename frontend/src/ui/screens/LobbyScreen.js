@@ -1,36 +1,69 @@
 import { soundManager } from '../../systems/SoundManager.js';
 
+const QUICK_PHRASES = [
+  'Ready up! ⚡',
+  'Start now! 🚀',
+  'Wait 10s ⏳',
+  "Let's go! 🔥",
+  'Anyone left? 👀'
+];
+
 export function createLobbyScreen(root, actions) {
   const el = document.createElement('section');
   el.id = 'lobby-screen';
   el.className = 'screen hidden';
   el.innerHTML = `
-    <div class="glass-card stack">
+    <div class="glass-card stack lobby-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 style="margin:0;font-family:Orbitron,sans-serif;font-size:1.1rem;color:#f8fafc;">1v1 ARENA LOBBY</h2>
-        <span id="lobby-count-badge" class="badge badge-wait">1 / 2 PLAYERS</span>
+        <h2 style="margin:0;font-family:Orbitron,sans-serif;font-size:1.05rem;color:#f8fafc;">ARENA LOBBY</h2>
+        <span id="lobby-count-badge" class="badge badge-wait">1 / 5 PLAYERS</span>
       </div>
 
-      <div class="room-code-box">
+      <div class="room-code-box" style="padding:9px 12px;">
         <div>
-          <div class="field-label" style="margin-bottom:2px;">Room Code</div>
-          <div id="lobby-code-val" class="room-code-val">------</div>
+          <div class="field-label" style="margin-bottom:1px;">Room Code</div>
+          <div id="lobby-code-val" class="room-code-val" style="font-size:1.35rem;">------</div>
         </div>
-        <button id="copy-code-btn" class="btn btn-ghost" style="padding:10px 14px;">COPY CODE</button>
+        <button id="copy-code-btn" class="btn btn-ghost" style="padding:8px 12px;font-size:0.82rem;">COPY</button>
       </div>
 
-      <div id="lobby-players" class="stack" style="gap:8px;"></div>
-
-      <div id="lobby-wait-msg" style="text-align:center;font-size:0.86rem;color:#94a3b8;padding:4px 0;">
-        Waiting for opponent to join...
+      <div id="lobby-mode-box" style="background:rgba(6,9,19,0.72);border:1px solid rgba(168,85,247,0.32);border-radius:18px;padding:9px 12px;display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span class="field-label" style="margin:0;">Match Mode</span>
+          <div id="mode-host-controls" class="btn-row" style="gap:6px;width:auto;">
+            <button id="mode-win-btn" type="button" class="chip-btn" style="padding:5px 11px;">🏆 Win Mode</button>
+            <button id="mode-endless-btn" type="button" class="chip-btn" style="padding:5px 11px;">♾️ Endless 100%</button>
+          </div>
+          <span id="mode-guest-badge" class="badge badge-ready hidden">WIN MODE</span>
+        </div>
+        <div id="mode-desc" style="font-size:0.75rem;color:#cbd5e1;line-height:1.25;">
+          Cut all rivals or control the most territory (or 100%) to win!
+        </div>
       </div>
 
-      <div id="lobby-error" class="error-banner"></div>
+      <div id="lobby-players" class="lobby-players-grid"></div>
 
-      <div class="stack" style="gap:10px;">
-        <button id="lobby-ready-btn" class="btn btn-purple">READY UP</button>
-        <button id="lobby-start-btn" class="btn btn-success hidden">START MATCH</button>
-        <button id="lobby-leave-btn" class="btn btn-danger">LEAVE ROOM</button>
+      <div id="lobby-wait-msg" style="text-align:center;font-size:0.78rem;color:#94a3b8;">
+        Waiting for players (min 2 to start)...
+      </div>
+
+      <div id="lobby-error" class="error-banner" style="min-height:16px;"></div>
+
+      <div class="btn-row">
+        <button id="lobby-ready-btn" class="btn btn-purple" style="padding:10px;font-size:0.86rem;">READY UP</button>
+        <button id="lobby-leave-btn" class="btn btn-danger" style="padding:10px;font-size:0.86rem;">LEAVE</button>
+      </div>
+      <button id="lobby-start-btn" class="btn btn-success hidden" style="padding:11px;">START MATCH</button>
+    </div>
+
+    <div id="lobby-chat-dock" class="lobby-chat-dock">
+      <div id="lobby-chat-msgs" class="chat-messages">
+        <div class="chat-line" style="color:#64748b;">Group chat — tap a quick message or type below.</div>
+      </div>
+      <div id="lobby-quick-chips" class="quick-chips"></div>
+      <div class="chat-input-row">
+        <input id="lobby-chat-input" class="neon-input" type="text" maxlength="120" placeholder="Type message..." style="padding:9px 12px;font-size:0.88rem;border-radius:999px;" />
+        <button id="lobby-chat-send" class="btn btn-primary" style="width:auto;padding:9px 16px;font-size:0.82rem;border-radius:999px;">SEND</button>
       </div>
     </div>
   `;
@@ -45,9 +78,83 @@ export function createLobbyScreen(root, actions) {
   const readyBtn = el.querySelector('#lobby-ready-btn');
   const startBtn = el.querySelector('#lobby-start-btn');
   const leaveBtn = el.querySelector('#lobby-leave-btn');
+  const chatDock = el.querySelector('#lobby-chat-dock');
+  const chatMsgs = el.querySelector('#lobby-chat-msgs');
+  const quickChipsEl = el.querySelector('#lobby-quick-chips');
+  const chatInput = el.querySelector('#lobby-chat-input');
+  const chatSend = el.querySelector('#lobby-chat-send');
+  const modeHostControls = el.querySelector('#mode-host-controls');
+  const modeWinBtn = el.querySelector('#mode-win-btn');
+  const modeEndlessBtn = el.querySelector('#mode-endless-btn');
+  const modeGuestBadge = el.querySelector('#mode-guest-badge');
+  const modeDesc = el.querySelector('#mode-desc');
+
+  modeWinBtn.onclick = () => {
+    soundManager.playClick();
+    actions.onSelectMode('win');
+  };
+  modeEndlessBtn.onclick = () => {
+    soundManager.playClick();
+    actions.onSelectMode('endless');
+  };
 
   let currentCode = '';
   let myReady = false;
+
+  // Keep bottom rounded chatbox cleanly above mobile virtual keyboard
+  const syncViewportForKeyboard = () => {
+    if (el.classList.contains('hidden')) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    el.style.height = `${vv.height}px`;
+    el.style.top = `${vv.offsetTop}px`;
+    chatMsgs.scrollTop = chatMsgs.scrollHeight;
+  };
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncViewportForKeyboard);
+    window.visualViewport.addEventListener('scroll', syncViewportForKeyboard);
+  }
+  chatInput.addEventListener('focus', () => {
+    setTimeout(() => {
+      syncViewportForKeyboard();
+      chatDock.scrollIntoView({ block: 'end', behavior: 'smooth' });
+    }, 120);
+  });
+  chatInput.addEventListener('blur', () => {
+    setTimeout(() => {
+      el.style.height = '';
+      el.style.top = '';
+    }, 100);
+  });
+
+  for (const phrase of QUICK_PHRASES) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip-btn';
+    chip.textContent = phrase;
+    chip.onclick = () => {
+      soundManager.playClick();
+      actions.onSendChat(phrase);
+    };
+    quickChipsEl.appendChild(chip);
+  }
+
+  const submitChat = () => {
+    const txt = chatInput.value.trim();
+    if (!txt) return;
+    soundManager.playClick();
+    actions.onSendChat(txt);
+    chatInput.value = '';
+  };
+
+  chatSend.onclick = submitChat;
+  chatInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitChat();
+    }
+  });
 
   copyBtn.onclick = async () => {
     soundManager.playClick();
@@ -59,7 +166,7 @@ export function createLobbyScreen(root, actions) {
       copyBtn.textContent = currentCode;
     }
     setTimeout(() => {
-      copyBtn.textContent = 'COPY CODE';
+      copyBtn.textContent = 'COPY';
     }, 1500);
   };
 
@@ -79,6 +186,24 @@ export function createLobbyScreen(root, actions) {
     actions.onLeaveRoom();
   };
 
+  const appendChat = msg => {
+    if (!msg || !msg.text) return;
+    const row = document.createElement('div');
+    row.className = 'chat-line';
+    const sender = document.createElement('strong');
+    sender.style.color = msg.color || '#00d4ff';
+    sender.textContent = `${msg.name || 'Player'}: `;
+    const body = document.createElement('span');
+    body.textContent = msg.text;
+    row.appendChild(sender);
+    row.appendChild(body);
+    chatMsgs.appendChild(row);
+    while (chatMsgs.children.length > 40) {
+      chatMsgs.removeChild(chatMsgs.firstChild);
+    }
+    chatMsgs.scrollTop = chatMsgs.scrollHeight;
+  };
+
   const render = (state, mySessionId) => {
     if (!state) return;
     currentCode = state.roomCode || '';
@@ -88,93 +213,93 @@ export function createLobbyScreen(root, actions) {
     state.players.forEach(p => list.push(p));
     list.sort((a, b) => a.playerIndex - b.playerIndex);
 
-    countBadge.textContent = `${list.length} / 2 PLAYERS`;
+    countBadge.textContent = `${list.length} / 5 PLAYERS`;
     playersBox.innerHTML = '';
 
-    let allReady = list.length === 2;
     myReady = false;
-
-    for (let slot = 1; slot <= 2; slot++) {
-      const p = list.find(pl => pl.playerIndex === slot);
+    for (const p of list) {
       const card = document.createElement('div');
       card.className = 'player-card';
+      card.style.padding = '7px 10px';
 
-      if (!p) {
-        card.innerHTML = `
-          <div class="player-info">
-            <span class="color-swatch" style="background:#334155;color:#334155;"></span>
-            <span style="color:#64748b;font-weight:600;">Player ${slot} — Open Slot</span>
-          </div>
-          <span class="badge badge-wait">WAITING</span>
-        `;
-      } else {
-        const isMe = p.sessionId === mySessionId;
-        if (isMe) myReady = !!p.ready;
-        if (!p.ready) allReady = false;
-        const isHost = p.sessionId === state.hostSessionId;
+      const isMe = p.sessionId === mySessionId;
+      if (isMe) myReady = !!p.ready;
+      const isHost = p.sessionId === state.hostSessionId;
 
-        const info = document.createElement('div');
-        info.className = 'player-info';
+      const info = document.createElement('div');
+      info.className = 'player-info';
 
-        const swatch = document.createElement('span');
-        swatch.className = 'color-swatch';
-        swatch.style.background = p.color;
-        swatch.style.color = p.color;
+      const swatch = document.createElement('span');
+      swatch.className = 'color-swatch';
+      swatch.style.width = '11px';
+      swatch.style.height = '11px';
+      swatch.style.background = p.color;
+      swatch.style.color = p.color;
 
-        const nameSpan = document.createElement('span');
-        nameSpan.style.fontWeight = '700';
-        nameSpan.textContent = `${p.name}${isMe ? ' (You)' : ''}${isHost ? ' 👑' : ''}`;
+      const nameSpan = document.createElement('span');
+      nameSpan.style.fontWeight = '700';
+      nameSpan.style.fontSize = '0.84rem';
+      nameSpan.textContent = `${p.name}${isMe ? ' (You)' : ''}${isHost ? ' 👑' : ''}`;
 
-        info.appendChild(swatch);
-        info.appendChild(nameSpan);
+      info.appendChild(swatch);
+      info.appendChild(nameSpan);
 
-        const right = document.createElement('div');
-        right.style.display = 'flex';
-        right.style.alignItems = 'center';
-        right.style.gap = '8px';
+      const badge = document.createElement('span');
+      badge.className = `badge ${p.ready ? 'badge-ready' : 'badge-wait'}`;
+      badge.textContent = p.ready ? 'READY' : 'JOINED';
 
-        const connDot = document.createElement('span');
-        connDot.title = p.connected ? 'Connected' : 'Disconnected';
-        connDot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${p.connected ? '#22c55e' : '#ef4444'};`;
-
-        const badge = document.createElement('span');
-        badge.className = `badge ${p.ready ? 'badge-ready' : 'badge-wait'}`;
-        badge.textContent = p.ready ? 'READY' : 'NOT READY';
-
-        right.appendChild(connDot);
-        right.appendChild(badge);
-        card.appendChild(info);
-        card.appendChild(right);
-      }
-
+      card.appendChild(info);
+      card.appendChild(badge);
       playersBox.appendChild(card);
     }
 
-    readyBtn.textContent = myReady ? 'CANCEL READY' : 'READY UP';
+    readyBtn.textContent = myReady ? 'UNREADY' : 'READY UP';
     readyBtn.className = myReady ? 'btn btn-ghost' : 'btn btn-purple';
 
     const amHost = state.hostSessionId === mySessionId;
+    const mode = state.gameMode === 'endless' ? 'endless' : 'win';
+    modeHostControls.classList.toggle('hidden', !amHost);
+    modeGuestBadge.classList.toggle('hidden', amHost);
+    modeGuestBadge.textContent = mode === 'endless' ? '♾️ ENDLESS 100%' : '🏆 WIN MODE';
+    modeWinBtn.style.background = mode === 'win' ? 'rgba(0, 212, 255, 0.35)' : 'rgba(255, 255, 255, 0.06)';
+    modeWinBtn.style.borderColor = mode === 'win' ? '#00d4ff' : 'rgba(148, 163, 184, 0.25)';
+    modeEndlessBtn.style.background = mode === 'endless' ? 'rgba(168, 85, 247, 0.38)' : 'rgba(255, 255, 255, 0.06)';
+    modeEndlessBtn.style.borderColor = mode === 'endless' ? '#a855f7' : 'rgba(148, 163, 184, 0.25)';
+    modeDesc.textContent =
+      mode === 'endless'
+        ? 'First player to reach 100% wins — killed players respawn after 3s at 0%!'
+        : 'Cut all rivals or hold the most territory (or 100%) to win!';
+
+    const canStart = list.length >= 2;
     startBtn.classList.toggle('hidden', !amHost);
-    startBtn.disabled = !allReady;
+    startBtn.disabled = !canStart;
 
     if (list.length < 2) {
-      waitMsg.textContent = 'Share the room code with your friend to join!';
-    } else if (!allReady) {
-      waitMsg.textContent = 'Both players must click Ready Up before starting.';
+      waitMsg.textContent = 'Share code — need min 2 players to start (max 5).';
     } else if (amHost) {
-      waitMsg.textContent = 'Both players ready! Press Start Match.';
+      waitMsg.textContent = `${list.length} players in room — press Start Match anytime!`;
     } else {
-      waitMsg.textContent = 'Both players ready! Waiting for host to start...';
+      waitMsg.textContent = `${list.length} players in room — waiting for host...`;
     }
   };
 
   return {
     show: () => {
       errEl.textContent = '';
+      el.style.height = '';
+      el.style.top = '';
       el.classList.remove('hidden');
     },
-    hide: () => el.classList.add('hidden'),
+    hide: () => {
+      el.style.height = '';
+      el.style.top = '';
+      el.classList.add('hidden');
+    },
     render,
+    appendChat,
+    resetChat: () => {
+      chatMsgs.innerHTML = '<div class="chat-line" style="color:#64748b;">Group chat — tap a quick message or type below.</div>';
+    },
     setError: msg => {
       errEl.textContent = msg || '';
     }

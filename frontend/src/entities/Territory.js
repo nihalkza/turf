@@ -3,14 +3,19 @@ export const CELL_SIZE = 20;
 export const TEX_CELL = 10; // 1000x1000 CanvasTexture scaled 2x -> 2000x2000 arena
 
 const OWNER_COLORS = {
-  0: '#0b1120',
-  1: '#00a8cc',
-  2: '#9333ea'
+  1: '#00c4f0',
+  2: '#a855f7',
+  3: '#22c55e',
+  4: '#f59e0b',
+  5: '#f43f5e'
 };
 
-const OWNER_HIGHLIGHT = {
-  1: 'rgba(0, 212, 255, 0.35)',
-  2: 'rgba(192, 132, 252, 0.35)'
+const OWNER_DARK = {
+  1: '#0284c7',
+  2: '#7e22ce',
+  3: '#15803d',
+  4: '#b45309',
+  5: '#be123c'
 };
 
 export class Territory {
@@ -27,11 +32,13 @@ export class Territory {
     this.sprite.setDisplaySize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
     this.sprite.setDepth(1);
 
-    // Subtle arena border
+    // Circular double-neon arena border
     this.borderGfx = scene.add.graphics();
     this.borderGfx.setDepth(2);
-    this.borderGfx.lineStyle(6, 0x00d4ff, 0.55);
-    this.borderGfx.strokeRect(0, 0, GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
+    this.borderGfx.lineStyle(12, 0x00d4ff, 0.25);
+    this.borderGfx.strokeCircle(1000, 1000, 980);
+    this.borderGfx.lineStyle(4, 0xa855f7, 0.9);
+    this.borderGfx.strokeCircle(1000, 1000, 972);
 
     this.redrawAll();
   }
@@ -53,69 +60,169 @@ export class Territory {
 
   applyDelta(ownerIndex, cells = [], clearedCells = []) {
     for (const idx of clearedCells) {
-      if (idx >= 0 && idx < this.grid.length) {
-        this.grid[idx] = 0;
-        this.paintCell(idx, 0);
-      }
+      if (idx >= 0 && idx < this.grid.length) this.grid[idx] = 0;
     }
     for (const idx of cells) {
-      if (idx >= 0 && idx < this.grid.length) {
-        this.grid[idx] = ownerIndex;
-        this.paintCell(idx, ownerIndex);
-      }
+      if (idx >= 0 && idx < this.grid.length) this.grid[idx] = ownerIndex;
     }
-    this.canvasTex.refresh();
+    this.redrawAll();
 
     if (cells.length > 0) {
       this.spawnCapturePop(ownerIndex, cells);
     }
   }
 
-  redrawAll() {
-    const texSize = GRID_SIZE * TEX_CELL;
-    this.ctx.fillStyle = OWNER_COLORS[0];
-    this.ctx.fillRect(0, 0, texSize, texSize);
-
-    for (let i = 0; i < this.grid.length; i++) {
-      const owner = this.grid[i];
-      if (owner !== 0) {
-        this.paintCell(i, owner);
-      } else {
-        this.paintNeutralGridCell(i);
+  /**
+   * Extracts smooth directed Marching-Squares vector contours for one owner (eliminates pixel staircases).
+   */
+  extractSmoothContours(owner) {
+    let minGx = GRID_SIZE, maxGx = -1, minGy = GRID_SIZE, maxGy = -1;
+    for (let gy = 0; gy < GRID_SIZE; gy++) {
+      const row = gy * GRID_SIZE;
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        if (this.grid[row + gx] === owner) {
+          if (gx < minGx) minGx = gx;
+          if (gx > maxGx) maxGx = gx;
+          if (gy < minGy) minGy = gy;
+          if (gy > maxGy) maxGy = gy;
+        }
       }
     }
+    if (maxGx < minGx) return [];
+
+    const has = (gx, gy) =>
+      gx >= 0 && gy >= 0 && gx < GRID_SIZE && gy < GRID_SIZE && this.grid[gy * GRID_SIZE + gx] === owner ? 1 : 0;
+
+    const segs = [];
+    for (let gy = minGy - 1; gy <= maxGy; gy++) {
+      for (let gx = minGx - 1; gx <= maxGx; gx++) {
+        const st = (has(gx, gy) << 3) | (has(gx + 1, gy) << 2) | (has(gx + 1, gy + 1) << 1) | has(gx, gy + 1);
+        if (st === 0 || st === 15) continue;
+        const t = { x: gx + 0.5, y: gy };
+        const r = { x: gx + 1, y: gy + 0.5 };
+        const b = { x: gx + 0.5, y: gy + 1 };
+        const l = { x: gx, y: gy + 0.5 };
+        if (st === 1) segs.push([l, b]);
+        else if (st === 14) segs.push([b, l]);
+        else if (st === 2) segs.push([b, r]);
+        else if (st === 13) segs.push([r, b]);
+        else if (st === 3) segs.push([l, r]);
+        else if (st === 12) segs.push([r, l]);
+        else if (st === 4) segs.push([r, t]);
+        else if (st === 11) segs.push([t, r]);
+        else if (st === 5) segs.push([r, t], [l, b]);
+        else if (st === 6) segs.push([b, t]);
+        else if (st === 9) segs.push([t, b]);
+        else if (st === 7) segs.push([l, t]);
+        else if (st === 8) segs.push([t, l]);
+        else if (st === 10) segs.push([t, l], [b, r]);
+      }
+    }
+
+    const key = p => `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+    const outEdges = new Map();
+    for (const [a, b] of segs) {
+      const ka = key(a), kb = key(b);
+      if (!outEdges.has(ka)) outEdges.set(ka, []);
+      outEdges.get(ka).push({ to: b, k: kb, used: false });
+    }
+
+    const loops = [];
+    for (const edges of outEdges.values()) {
+      for (const startEdge of edges) {
+        if (startEdge.used) continue;
+        const raw = [];
+        let cur = startEdge;
+        while (cur && !cur.used) {
+          cur.used = true;
+          raw.push({
+            x: (cur.to.x + 0.5) * TEX_CELL,
+            y: (cur.to.y + 0.5) * TEX_CELL
+          });
+          const nextList = outEdges.get(cur.k);
+          cur = nextList ? nextList.find(e => !e.used) : null;
+        }
+        if (raw.length >= 4) {
+          // 1 Chaikin smoothing pass for silky-smooth organic territory curves
+          const smoothed = [];
+          for (let i = 0; i < raw.length; i++) {
+            const p0 = raw[i];
+            const p1 = raw[(i + 1) % raw.length];
+            smoothed.push({ x: p0.x * 0.75 + p1.x * 0.25, y: p0.y * 0.75 + p1.y * 0.25 });
+            smoothed.push({ x: p0.x * 0.25 + p1.x * 0.75, y: p0.y * 0.25 + p1.y * 0.75 });
+          }
+          loops.push(smoothed);
+        }
+      }
+    }
+    return loops;
+  }
+
+  redrawAll() {
+    const texSize = GRID_SIZE * TEX_CELL;
+    const r = texSize * 0.486;
+    this.ctx.clearRect(0, 0, texSize, texSize);
+
+    // Subtle dark stadium vignette outside the circular arena so arena pops
+    this.ctx.fillStyle = 'rgba(4, 8, 20, 0.58)';
+    this.ctx.fillRect(0, 0, texSize, texSize);
+
+    this.ctx.save();
+    this.ctx.beginPath();
+    this.ctx.arc(texSize * 0.5, texSize * 0.5, r, 0, Math.PI * 2);
+    this.ctx.clip();
+
+    // Neutral arena tint inside the circle
+    this.ctx.clearRect(0, 0, texSize, texSize);
+    this.ctx.fillStyle = 'rgba(8, 12, 26, 0.52)';
+    this.ctx.fillRect(0, 0, texSize, texSize);
+
+    const activeOwners = new Set();
+    for (let i = 0; i < this.grid.length; i++) {
+      if (this.grid[i] > 0) activeOwners.add(this.grid[i]);
+    }
+
+    for (const owner of activeOwners) {
+      const loops = this.extractSmoothContours(owner);
+      if (loops.length === 0) continue;
+
+      const fillCol = OWNER_COLORS[owner] || OWNER_COLORS[1];
+      const darkCol = OWNER_DARK[owner] || OWNER_DARK[1];
+
+      // 3D base lip offset slightly downward
+      this.ctx.save();
+      this.ctx.translate(0, 3);
+      this.ctx.fillStyle = darkCol;
+      this.ctx.beginPath();
+      for (const poly of loops) {
+        this.ctx.moveTo(poly[0].x, poly[0].y);
+        for (let i = 1; i < poly.length; i++) this.ctx.lineTo(poly[i].x, poly[i].y);
+        this.ctx.closePath();
+      }
+      this.ctx.fill('nonzero');
+      this.ctx.restore();
+
+      // Crisp top territory fill + smooth edge stroke
+      this.ctx.fillStyle = fillCol;
+      this.ctx.strokeStyle = fillCol;
+      this.ctx.lineWidth = 1.5;
+      this.ctx.lineJoin = 'round';
+      this.ctx.beginPath();
+      for (const poly of loops) {
+        this.ctx.moveTo(poly[0].x, poly[0].y);
+        for (let i = 1; i < poly.length; i++) this.ctx.lineTo(poly[i].x, poly[i].y);
+        this.ctx.closePath();
+      }
+      this.ctx.fill('nonzero');
+      this.ctx.stroke();
+    }
+
+    this.ctx.restore();
     this.canvasTex.refresh();
   }
 
-  paintNeutralGridCell(idx) {
-    const gx = idx % GRID_SIZE;
-    const gy = (idx - gx) / GRID_SIZE;
-    const x = gx * TEX_CELL;
-    const y = gy * TEX_CELL;
-    this.ctx.fillStyle = OWNER_COLORS[0];
-    this.ctx.fillRect(x, y, TEX_CELL, TEX_CELL);
-    this.ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
-    this.ctx.lineWidth = 1;
-    this.ctx.strokeRect(x + 0.5, y + 0.5, TEX_CELL - 1, TEX_CELL - 1);
-  }
-
-  paintCell(idx, owner) {
-    if (owner === 0) {
-      this.paintNeutralGridCell(idx);
-      return;
-    }
-    const gx = idx % GRID_SIZE;
-    const gy = (idx - gx) / GRID_SIZE;
-    const x = gx * TEX_CELL;
-    const y = gy * TEX_CELL;
-    this.ctx.fillStyle = OWNER_COLORS[owner] || OWNER_COLORS[1];
-    this.ctx.fillRect(x, y, TEX_CELL, TEX_CELL);
-    this.ctx.fillStyle = OWNER_HIGHLIGHT[owner] || 'rgba(255,255,255,0.15)';
-    this.ctx.fillRect(x, y, TEX_CELL, 1.5);
-  }
-
   spawnCapturePop(ownerIndex, cells) {
-    const color = ownerIndex === 1 ? 0x00d4ff : 0xc084fc;
+    const color = ownerIndex === 1 ? 0x00d4ff : ownerIndex === 2 ? 0xc084fc : ownerIndex === 3 ? 0x22c55e : ownerIndex === 4 ? 0xf59e0b : 0xf43f5e;
     let sumX = 0;
     let sumY = 0;
     const sample = Math.min(cells.length, 60);

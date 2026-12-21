@@ -40,6 +40,27 @@ app.get('/health', (_req, res) => {
   });
 });
 
+app.get('/api/open-rooms', async (_req, res) => {
+  try {
+    const rooms = await matchMaker.query({ name: 'territory' });
+    const open = rooms
+      .filter(r => r.clients < r.maxClients && (!r.metadata?.phase || r.metadata.phase === 'lobby'))
+      .map(r => ({
+        roomId: r.roomId,
+        roomCode: r.metadata?.roomCode || '',
+        hostName: r.metadata?.hostName || 'Host',
+        players: r.clients,
+        maxPlayers: r.maxClients,
+        gameMode: r.metadata?.gameMode === 'endless' ? 'endless' : 'win'
+      }))
+      .filter(r => r.roomCode);
+    res.json({ rooms: open });
+  } catch (err) {
+    console.error('Error listing open rooms:', err);
+    res.status(500).json({ error: 'Failed to list open rooms.' });
+  }
+});
+
 app.get('/api/rooms/:code', async (req, res) => {
   try {
     const code = normalizeRoomCode(req.params.code);
@@ -55,7 +76,7 @@ app.get('/api/rooms/:code', async (req, res) => {
       return;
     }
     if (match.clients >= match.maxClients) {
-      res.status(409).json({ error: 'Room is already full (2/2 players).' });
+      res.status(409).json({ error: `Room is already full (${match.clients}/${match.maxClients} players).` });
       return;
     }
 

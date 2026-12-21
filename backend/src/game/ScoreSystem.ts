@@ -18,7 +18,7 @@ export class ScoreSystem {
   updateScores(state: GameState, territory: TerritorySystem): void {
     state.players.forEach(player => {
       const owned = territory.countCells(player.playerIndex);
-      player.territoryPct = Number(((owned / territory.totalCells) * 100).toFixed(2));
+      player.territoryPct = Number(((owned / territory.validCellCount) * 100).toFixed(2));
       const bonus = this.bonusPoints.get(player.sessionId) || 0;
       player.score = owned * 10 + bonus;
     });

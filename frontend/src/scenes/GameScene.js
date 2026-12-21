@@ -16,9 +16,19 @@ export class GameScene extends Phaser.Scene {
     this.playerEntities = new Map();
     this.powerUpEntities = new Map();
     this.unsubs = [];
+    this.lastNearEmojiAt = new Map();
+    this.dramaticCam = null;
+    this.snapEffects = [];
+    this.localZoomOutUntil = 0;
   }
 
   create() {
+    if (this.textures.exists('arena-bg')) {
+      this.bgImage = this.add.image(1000, 1000, 'arena-bg').setDepth(0);
+      const scale = Math.max(2200 / this.bgImage.width, 2200 / this.bgImage.height);
+      this.bgImage.setScale(scale).setAlpha(0.75);
+    }
+
     this.territory = new Territory(this);
     this.cameraCtrl = new CameraController(this, 2000);
     this.cameraCtrl.fitArena();
@@ -35,9 +45,10 @@ export class GameScene extends Phaser.Scene {
       roomManager.room?.send('requestSync');
     }
 
-    this.scale.on('resize', () => {
+    this.onResize = () => {
       this.cameraCtrl?.fitArena();
-    });
+    };
+    this.scale.on('resize', this.onResize);
 
     this.unsubs.push(
       roomManager.on('territorySync', msg => {
@@ -54,6 +65,7 @@ export class GameScene extends Phaser.Scene {
       roomManager.on('shieldDeflect', msg => {
         soundManager.playPowerUp();
         this.spawnBurst(msg.x, msg.y, 0x38bdf8, 18);
+        this.spawnEmojiReaction(msg.x, msg.y, '🛡️');
       }),
       roomManager.on('teleportFx', msg => {
         soundManager.playPowerUp();
@@ -61,10 +73,54 @@ export class GameScene extends Phaser.Scene {
         this.spawnBurst(msg.fromX, msg.fromY, col, 14);
         this.spawnBurst(msg.toX, msg.toY, col, 22);
       }),
+      roomManager.on('areaBlastFx', msg => {
+        soundManager.playCapture();
+        const col = parseInt((msg.color || '#f97316').replace('#', ''), 16);
+        this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 100, msg.durationMs || 840);
+      }),
       roomManager.on('playerEliminated', msg => {
         soundManager.playEliminate();
         const col = parseInt((msg.color || '#ef4444').replace('#', ''), 16);
+        const cx = typeof msg.cutX === 'number' ? msg.cutX : msg.x;
+        const cy = typeof msg.cutY === 'number' ? msg.cutY : msg.y;
+
         this.spawnBurst(msg.x, msg.y, col, 34);
+        this.spawnBurst(cx, cy, 0xfacc15, 22);
+        this.spawnEmojiReaction(cx, cy, '✂️');
+        const victimEmojis = ['😱', '💀', '😵'];
+        this.spawnEmojiReaction(msg.x, msg.y, victimEmojis[Math.floor(Math.random() * victimEmojis.length)]);
+
+        const victimEntity = this.playerEntities.get(msg.loserSessionId);
+        const snapPath = this.buildSnapPath(victimEntity?.trailPts, msg.x, msg.y, cx, cy);
+        this.startThanosTrailSnap(snapPath, col);
+
+        // Smoothly trace camera backward along the disintegrating trail to the exact cut spot
+        if (msg.loserSessionId === roomManager.room?.sessionId) {
+          this.dramaticCam = {
+            path: snapPath,
+            startAt: performance.now(),
+            snapDuration: 620,
+            until: performance.now() + 2150,
+            endX: cx,
+            endY: cy
+          };
+        }
+
+        // Powerful laughing emote on the killer
+        if (msg.winnerSessionId) {
+          const attacker = this.playerEntities.get(msg.winnerSessionId);
+          const ax = attacker ? attacker.x : cx;
+          const ay = attacker ? attacker.y : cy;
+          this.spawnPowerfulKillerEmote(ax, ay);
+        }
+      }),
+      roomManager.on('playerRespawned', msg => {
+        const col = parseInt((msg.color || '#00d4ff').replace('#', ''), 16);
+        this.spawnBurst(msg.x, msg.y, col, 24);
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playPowerUp();
+          this.cameraCtrl?.follow(msg.x, msg.y, 1);
+        }
       }),
       roomManager.on('countdownStep', msg => {
         soundManager.playCountdown(msg.value);
@@ -89,6 +145,7 @@ export class GameScene extends Phaser.Scene {
 
     const localPlayer = myId ? state.players.get(myId) : null;
     const localHasRadar = !!(localPlayer && localPlayer.radarUntil > nowApprox);
+    this.localZoomOutUntil = localPlayer?.zoomOutUntil || 0;
 
     this.inputCtrl?.setEnabled(state.phase === 'playing' && !!(localPlayer && localPlayer.alive));
 
@@ -131,6 +188,45 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  spawnAreaBlastFx(x, y, colorInt, maxRadius = 100, durationMs = 840) {
+    const circle = this.add.circle(x, y, maxRadius * 0.25, colorInt, 0.28).setDepth(6);
+    circle.setStrokeStyle(4, 0xffffff, 0.9);
+
+    this.tweens.add({
+      targets: circle,
+      radius: maxRadius,
+      alpha: { from: 0.34, to: 0.08 },
+      duration: durationMs,
+      ease: 'Sine.easeOut',
+      onComplete: () => circle.destroy()
+    });
+
+    // 4 smooth milestone rings for 0.5 -> 1 -> 1.5 -> 2
+    const stages = [
+      { delay: 80, mult: 0.25, label: '0.5x' },
+      { delay: 280, mult: 0.5, label: '1x' },
+      { delay: 490, mult: 0.75, label: '1.5x' },
+      { delay: 700, mult: 1.0, label: '2x' }
+    ];
+    stages.forEach(st => {
+      this.time.delayedCall(st.delay, () => {
+        if (!this.scene?.isActive()) return;
+        const r = maxRadius * st.mult;
+        const ring = this.add.circle(x, y, r, colorInt, 0).setDepth(12);
+        ring.setStrokeStyle(4, 0xfacc15, 0.95);
+        this.tweens.add({
+          targets: ring,
+          scale: { from: 0.92, to: 1.15 },
+          alpha: 0,
+          duration: 320,
+          ease: 'Cubic.easeOut',
+          onComplete: () => ring.destroy()
+        });
+        this.spawnBurst(x, y, colorInt, 8);
+      });
+    });
+  }
+
   spawnBurst(x, y, colorInt, count = 18) {
     const emitter = this.add.particles(x, y, 'spark', {
       speed: { min: 60, max: 260 },
@@ -146,12 +242,285 @@ export class GameScene extends Phaser.Scene {
     this.time.delayedCall(600, () => emitter.destroy());
   }
 
+  spawnEmojiReaction(x, y, emoji) {
+    const txt = this.add
+      .text(x, y - 28, emoji, {
+        fontSize: '40px'
+      })
+      .setOrigin(0.5)
+      .setDepth(15)
+      .setScale(0.4);
+
+    this.tweens.add({
+      targets: txt,
+      y: y - 92,
+      scale: 1.25,
+      alpha: { from: 1, to: 0 },
+      duration: 1100,
+      ease: 'Back.easeOut',
+      onComplete: () => txt.destroy()
+    });
+  }
+
+  spawnPowerfulKillerEmote(x, y) {
+    const ring = this.add.circle(x, y, 22, 0xfacc15, 0.45).setDepth(14);
+    ring.setStrokeStyle(4, 0xffffff, 0.9);
+    this.tweens.add({
+      targets: ring,
+      scale: 4.2,
+      alpha: 0,
+      duration: 750,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy()
+    });
+
+    const laughList = ['🤣', '😂', '😈'];
+    const emote = laughList[Math.floor(Math.random() * laughList.length)];
+    const bigEmoji = this.add
+      .text(x, y - 34, emote, { fontSize: '58px' })
+      .setOrigin(0.5)
+      .setDepth(16)
+      .setScale(0.3);
+
+    this.tweens.add({
+      targets: bigEmoji,
+      y: y - 108,
+      scale: 1.35,
+      duration: 450,
+      ease: 'Back.easeOut',
+      yoyo: false,
+      onComplete: () => {
+        this.tweens.add({
+          targets: bigEmoji,
+          y: y - 138,
+          alpha: 0,
+          duration: 1300,
+          ease: 'Quad.easeIn',
+          onComplete: () => bigEmoji.destroy()
+        });
+      }
+    });
+
+    const tag = this.add
+      .text(x, y + 32, 'HAHA! SLICED! 😂', {
+        fontFamily: 'Orbitron, sans-serif',
+        fontSize: '18px',
+        fontStyle: 'bold',
+        color: '#facc15',
+        stroke: '#060913',
+        strokeThickness: 5
+      })
+      .setOrigin(0.5)
+      .setDepth(16);
+
+    this.tweens.add({
+      targets: tag,
+      y: y + 10,
+      alpha: { from: 1, to: 0 },
+      duration: 1750,
+      ease: 'Quad.easeOut',
+      onComplete: () => tag.destroy()
+    });
+  }
+
+  checkNearOpponentEmotions(myEntity) {
+    const state = roomManager.room?.state;
+    if (!state || state.phase !== 'playing') return;
+    const myState = state.players.get(myEntity.sessionId);
+    if (!myState || !myState.alive) return;
+
+    const now = performance.now();
+    const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+
+    this.playerEntities.forEach((oppEntity, sid) => {
+      if (sid === myEntity.sessionId || !oppEntity.alive) return;
+      const dist = Math.hypot(oppEntity.x - myEntity.x, oppEntity.y - myEntity.y);
+      if (dist > 175) return;
+
+      const lastAt = this.lastNearEmojiAt.get(sid) || 0;
+      if (now - lastAt < 2800) return;
+      this.lastNearEmojiAt.set(sid, now);
+
+      const oppState = state.players.get(sid);
+      if (!oppState) return;
+
+      const iHaveTrail = myEntity.trailPts.length > 0;
+      const oppHasTrail = oppEntity.trailPts.length > 0;
+      const pctDiff = (myState.territoryPct || 0) - (oppState.territoryPct || 0);
+
+      let myEmoji = pick(['👀', '⚡', '😜']);
+      let oppEmoji = pick(['👀', '🔥', '😏']);
+
+      if (iHaveTrail && !oppHasTrail) {
+        // Fear / panic when exposed on trail near opponent
+        myEmoji = pick(['😰', '🫣', '😱', '💨']);
+        oppEmoji = pick(['😈', '🔪', '😏']);
+      } else if (oppHasTrail && !iHaveTrail) {
+        // Hunting excitement when opponent is exposed
+        myEmoji = pick(['😈', '👀', '🔥']);
+        oppEmoji = pick(['😱', '😰', '💨']);
+      } else if (pctDiff >= 12) {
+        // Dominating / flexing
+        myEmoji = pick(['😎', '👑', '😜']);
+        oppEmoji = pick(['😤', '🥺', '😡']);
+      } else if (pctDiff <= -12) {
+        // Underdog / rivalry
+        myEmoji = pick(['😤', '🔥', '😡']);
+        oppEmoji = pick(['😎', '😏', '👑']);
+      }
+
+      this.spawnEmojiReaction(myEntity.x, myEntity.y, myEmoji);
+      this.spawnEmojiReaction(oppEntity.x, oppEntity.y, oppEmoji);
+    });
+  }
+
+  buildSnapPath(trailPts, startX, startY, cutX, cutY) {
+    const path = [{ x: startX, y: startY }];
+    if (Array.isArray(trailPts) && trailPts.length > 0) {
+      let cutIdx = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < trailPts.length; i++) {
+        const dx = trailPts[i].x - cutX;
+        const dy = trailPts[i].y - cutY;
+        const d = dx * dx + dy * dy;
+        if (d < bestDist) {
+          bestDist = d;
+          cutIdx = i;
+        }
+      }
+      for (let i = trailPts.length - 1; i >= cutIdx; i--) {
+        path.push({ x: trailPts[i].x, y: trailPts[i].y });
+      }
+    }
+    path.push({ x: cutX, y: cutY });
+    return path;
+  }
+
+  samplePathAt(path, t) {
+    if (!path || path.length === 0) return { x: 1000, y: 1000, segIdx: 0 };
+    if (t <= 0 || path.length === 1) return { x: path[0].x, y: path[0].y, segIdx: 0 };
+    if (t >= 1) return { x: path[path.length - 1].x, y: path[path.length - 1].y, segIdx: path.length - 1 };
+
+    const exact = t * (path.length - 1);
+    const idx = Math.floor(exact);
+    const frac = exact - idx;
+    const a = path[idx];
+    const b = path[Math.min(path.length - 1, idx + 1)];
+    return {
+      x: a.x + (b.x - a.x) * frac,
+      y: a.y + (b.y - a.y) * frac,
+      segIdx: idx
+    };
+  }
+
+  startThanosTrailSnap(path, colorInt) {
+    if (!path || path.length < 2) return;
+    const gfx = this.add.graphics().setDepth(6);
+    const emitter = this.add.particles(0, 0, 'spark', {
+      speed: { min: 45, max: 170 },
+      angle: { min: 0, max: 360 },
+      scale: { start: 0.72, end: 0 },
+      alpha: { start: 0.95, end: 0 },
+      lifespan: { min: 280, max: 480 },
+      tint: [colorInt, 0xffffff, 0xfacc15],
+      emitting: false
+    });
+    emitter.setDepth(13);
+
+    this.snapEffects.push({
+      path,
+      colorInt,
+      startAt: performance.now(),
+      duration: 620,
+      lastProgress: 0,
+      gfx,
+      emitter
+    });
+  }
+
+  updateSnapEffects(nowPerf) {
+    for (let i = this.snapEffects.length - 1; i >= 0; i--) {
+      const fx = this.snapEffects[i];
+      const t = Math.min(1, (nowPerf - fx.startAt) / fx.duration);
+      const startPt = this.samplePathAt(fx.path, t);
+
+      // Draw remaining un-snapped trail shrinking toward the cut spot
+      fx.gfx.clear();
+      if (t < 1) {
+        fx.gfx.lineStyle(12, fx.colorInt, 0.85 * (1 - t * 0.25));
+        fx.gfx.beginPath();
+        fx.gfx.moveTo(startPt.x, startPt.y);
+        for (let j = startPt.segIdx + 1; j < fx.path.length; j++) {
+          fx.gfx.lineTo(fx.path[j].x, fx.path[j].y);
+        }
+        fx.gfx.strokePath();
+      }
+
+      // Emit Thanos-snap dust bursts along the newly disintegrated segment
+      const steps = 6;
+      if (t > fx.lastProgress) {
+        for (let s = 1; s <= steps; s++) {
+          const st = fx.lastProgress + ((t - fx.lastProgress) * s) / steps;
+          const pt = this.samplePathAt(fx.path, st);
+          fx.emitter.explode(4, pt.x + (Math.random() - 0.5) * 14, pt.y + (Math.random() - 0.5) * 14);
+        }
+        fx.lastProgress = t;
+      }
+
+      if (t >= 1) {
+        fx.gfx.destroy();
+        const em = fx.emitter;
+        this.time.delayedCall(520, () => em.destroy());
+        this.snapEffects.splice(i, 1);
+      }
+    }
+  }
+
   update(_time, delta) {
     const dt = Math.min(0.05, delta / 1000);
     this.playerEntities.forEach(entity => entity.updateInterpolation(dt));
+
+    const myId = roomManager.room?.sessionId;
+    const myEntity = myId ? this.playerEntities.get(myId) : null;
+    const nowPerf = performance.now();
+    this.updateSnapEffects(nowPerf);
+
+    if (this.dramaticCam && nowPerf < this.dramaticCam.until) {
+      const rawT = Math.min(1, Math.max(0, (nowPerf - this.dramaticCam.startAt) / this.dramaticCam.snapDuration));
+      // Superfast ease-out glide along the disintegrating trail back to the cut spot
+      const ease = 1 - Math.pow(1 - rawT, 2.2);
+      const camPt = this.samplePathAt(this.dramaticCam.path, ease);
+      this.cameraCtrl?.setDramaZoom(true);
+      this.cameraCtrl?.follow(camPt.x, camPt.y, dt * 1.65);
+      return;
+    }
+    this.dramaticCam = null;
+    this.cameraCtrl?.setDramaZoom(false);
+    this.cameraCtrl?.setZoomOut(Date.now() < this.localZoomOutUntil);
+
+    if (myEntity && myEntity.alive) {
+      this.cameraCtrl?.follow(myEntity.x, myEntity.y, dt);
+      this.checkNearOpponentEmotions(myEntity);
+    } else if (roomManager.spectateTargetId) {
+      const specEntity = this.playerEntities.get(roomManager.spectateTargetId);
+      if (specEntity && specEntity.alive) {
+        this.cameraCtrl?.follow(specEntity.x, specEntity.y, dt);
+      }
+    }
   }
 
   cleanupScene() {
+    if (this.onResize) {
+      this.scale.off('resize', this.onResize);
+      this.onResize = null;
+    }
+    this.cameraCtrl = null;
+    this.dramaticCam = null;
+    this.snapEffects.forEach(fx => {
+      fx.gfx?.destroy();
+      fx.emitter?.destroy();
+    });
+    this.snapEffects = [];
     this.unsubs.forEach(u => u?.());
     this.unsubs = [];
     this.inputCtrl?.destroy();

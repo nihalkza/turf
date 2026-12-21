@@ -6,20 +6,31 @@ import { MenuScene } from '../scenes/MenuScene.js';
 import { ResultScene } from '../scenes/ResultScene.js';
 
 export function createPhaserGame(parentId = 'phaser-root') {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
   return new Phaser.Game({
     type: Phaser.AUTO,
     parent: parentId,
     backgroundColor: '#060913',
+    fps: {
+      target: 120,
+      smoothStep: true
+    },
     scale: {
       mode: Phaser.Scale.RESIZE,
       autoCenter: Phaser.Scale.CENTER_BOTH,
       width: window.innerWidth,
-      height: window.innerHeight
+      height: window.innerHeight,
+      zoom: 1
     },
     render: {
       antialias: true,
-      pixelArt: false
+      pixelArt: false,
+      powerPreference: 'default',
+      roundPixels: false,
+      batchSize: 2048
     },
+    resolution: dpr,
     scene: [BootScene, MenuScene, LobbyScene, GameScene, ResultScene]
   });
 }

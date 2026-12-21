@@ -1,4 +1,5 @@
 import { colyseusClient } from './ColyseusClient.js';
+import { OfflineMatchEngine } from '../offline/OfflineMatchEngine.js';
 
 export class RoomManager {
   constructor() {
@@ -8,6 +9,8 @@ export class RoomManager {
     this.connectionStatus = 'disconnected';
     this.isConsentedLeave = false;
     this.latestTerritoryRle = null;
+    this.territoryGrid = new Uint8Array(10000);
+    this.spectateTargetId = null;
   }
 
   on(event, fn) {
@@ -35,6 +38,16 @@ export class RoomManager {
     return room;
   }
 
+  startOfflineMatch(name, gameMode = 'win') {
+    this.isConsentedLeave = false;
+    if (this.room?.isOffline) this.room.stop();
+    this.cleanup();
+    const engine = new OfflineMatchEngine(name, gameMode);
+    this.bindRoom(engine);
+    engine.start();
+    return engine;
+  }
+
   bindRoom(room) {
     this.room = room;
     this.reconnectionToken = room.reconnectionToken;
@@ -47,10 +60,32 @@ export class RoomManager {
 
     room.onMessage('territorySync', msg => {
       this.latestTerritoryRle = msg.rle;
+      if (Array.isArray(msg.rle)) {
+        this.territoryGrid.fill(0);
+        let idx = 0;
+        for (let i = 0; i < msg.rle.length; i += 2) {
+          const val = msg.rle[i];
+          const count = msg.rle[i + 1];
+          if (val !== 0 && count > 0) {
+            this.territoryGrid.fill(val, idx, Math.min(10000, idx + count));
+          }
+          idx += count;
+        }
+      }
       this.emit('territorySync', msg);
     });
 
     room.onMessage('territoryDelta', msg => {
+      if (Array.isArray(msg.clearedCells)) {
+        for (const c of msg.clearedCells) {
+          if (c >= 0 && c < 10000) this.territoryGrid[c] = 0;
+        }
+      }
+      if (Array.isArray(msg.cells)) {
+        for (const c of msg.cells) {
+          if (c >= 0 && c < 10000) this.territoryGrid[c] = msg.ownerIndex;
+        }
+      }
       this.emit('territoryDelta', msg);
     });
 
@@ -70,8 +105,16 @@ export class RoomManager {
       this.emit('teleportFx', msg);
     });
 
+    room.onMessage('areaBlastFx', msg => {
+      this.emit('areaBlastFx', msg);
+    });
+
     room.onMessage('playerEliminated', msg => {
       this.emit('playerEliminated', msg);
+    });
+
+    room.onMessage('playerRespawned', msg => {
+      this.emit('playerRespawned', msg);
     });
 
     room.onMessage('matchEnd', msg => {
@@ -82,8 +125,12 @@ export class RoomManager {
       this.emit('roomError', msg);
     });
 
+    room.onMessage('chatMessage', msg => {
+      this.emit('chatMessage', msg);
+    });
+
     room.onLeave(async code => {
-      if (this.isConsentedLeave || code === 1000) {
+      if (room.isOffline || this.isConsentedLeave || code === 1000) {
         this.cleanup();
         this.emit('left', { consented: true });
         return;
@@ -132,6 +179,14 @@ export class RoomManager {
     this.room?.send('rematch');
   }
 
+  sendGameMode(mode) {
+    this.room?.send('setGameMode', { mode });
+  }
+
+  sendChat(text) {
+    this.room?.send('chat', { text });
+  }
+
   async leaveRoom() {
     this.isConsentedLeave = true;
     const r = this.room;
@@ -147,6 +202,7 @@ export class RoomManager {
   }
 
   cleanup() {
+    if (this.room?.isOffline) this.room.stop();
     this.room = null;
     this.reconnectionToken = null;
     this.latestTerritoryRle = null;
