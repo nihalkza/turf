@@ -1,0 +1,50 @@
+import * as Colyseus from 'colyseus.js';
+import { HTTP_SERVER_URL, WS_SERVER_URL } from '../config/environment.js';
+
+export class ColyseusClientWrapper {
+  constructor() {
+    this.client = new Colyseus.Client(WS_SERVER_URL);
+  }
+
+  async createPrivateRoom(playerName) {
+    return this.client.create('territory', {
+      create: true,
+      name: playerName
+    });
+  }
+
+  async joinByRoomCode(rawCode, playerName) {
+    const code = String(rawCode || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, '');
+
+    if (code.length !== 6) {
+      throw new Error('Enter a valid 6-character room code.');
+    }
+
+    let lookupRes;
+    try {
+      lookupRes = await fetch(`${HTTP_SERVER_URL}/api/rooms/${encodeURIComponent(code)}`);
+    } catch {
+      throw new Error('Cannot reach game server. Check your connection.');
+    }
+
+    const payload = await lookupRes.json().catch(() => ({}));
+    if (!lookupRes.ok) {
+      throw new Error(payload.error || 'Could not join room.');
+    }
+
+    return this.client.joinById(payload.roomId, {
+      create: false,
+      roomCode: code,
+      name: playerName
+    });
+  }
+
+  async reconnect(token) {
+    return this.client.reconnect(token);
+  }
+}
+
+export const colyseusClient = new ColyseusClientWrapper();

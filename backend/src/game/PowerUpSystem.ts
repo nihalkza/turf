@@ -1,0 +1,102 @@
+import { GameState, PowerUpItem, PowerUpType } from '../schemas/GameState';
+import { PlayerState } from '../schemas/PlayerState';
+import { CELL_SIZE, GRID_SIZE } from './MovementSystem';
+import { TerritorySystem } from './TerritorySystem';
+
+const POWERUP_TYPES: PowerUpType[] = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR'];
+const MAX_ACTIVE_POWERUPS = 3;
+const SPAWN_INTERVAL_MS = 9000;
+
+export const POWERUP_DURATIONS_MS = {
+  SPEED: 5000,
+  SHIELD: 5000,
+  DOUBLE_CAPTURE: 8000,
+  RADAR: 6000,
+  TELEPORT_COOLDOWN: 10000
+};
+
+export class PowerUpSystem {
+  private nextSpawnAt = 0;
+  private counter = 0;
+
+  reset(now: number): void {
+    this.nextSpawnAt = now + 4500;
+    this.counter = 0;
+  }
+
+  update(state: GameState, territory: TerritorySystem, now: number): { pickedUpBy?: PlayerState; kind?: PowerUpType; x?: number; y?: number } {
+    // 1. Check pickups
+    for (let i = state.powerUps.length - 1; i >= 0; i--) {
+      const pu = state.powerUps[i];
+      if (!pu) continue;
+      let pickedBy: PlayerState | null = null;
+      state.players.forEach(p => {
+        if (!pickedBy && p.alive && Math.hypot(p.x - pu.x, p.y - pu.y) < CELL_SIZE * 1.25) {
+          pickedBy = p;
+        }
+      });
+
+      if (pickedBy) {
+        const kind = pu.kind;
+        const px = pu.x;
+        const py = pu.y;
+        this.applyPowerUp(pickedBy, kind, now);
+        state.powerUps.splice(i, 1);
+        return { pickedUpBy: pickedBy, kind, x: px, y: py };
+      }
+    }
+
+    // 2. Random spawning
+    if (now >= this.nextSpawnAt && state.powerUps.length < MAX_ACTIVE_POWERUPS) {
+      this.nextSpawnAt = now + SPAWN_INTERVAL_MS;
+      this.spawnOne(state, territory);
+    }
+
+    return {};
+  }
+
+  private applyPowerUp(player: PlayerState, kind: PowerUpType, now: number): void {
+    switch (kind) {
+      case 'SPEED':
+        player.speedUntil = now + POWERUP_DURATIONS_MS.SPEED;
+        break;
+      case 'SHIELD':
+        player.shieldUntil = now + POWERUP_DURATIONS_MS.SHIELD;
+        break;
+      case 'DOUBLE_CAPTURE':
+        player.doubleUntil = now + POWERUP_DURATIONS_MS.DOUBLE_CAPTURE;
+        break;
+      case 'RADAR':
+        player.radarUntil = now + POWERUP_DURATIONS_MS.RADAR;
+        break;
+      case 'TELEPORT':
+        player.hasTeleport = true;
+        break;
+    }
+  }
+
+  private spawnOne(state: GameState, territory: TerritorySystem): void {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      const gx = 6 + Math.floor(Math.random() * (GRID_SIZE - 12));
+      const gy = 6 + Math.floor(Math.random() * (GRID_SIZE - 12));
+      const x = gx * CELL_SIZE + CELL_SIZE * 0.5;
+      const y = gy * CELL_SIZE + CELL_SIZE * 0.5;
+
+      let tooClose = false;
+      state.players.forEach(p => {
+        if (Math.hypot(p.x - x, p.y - y) < CELL_SIZE * 8) tooClose = true;
+      });
+      if (tooClose) continue;
+
+      const item = new PowerUpItem();
+      item.id = `pu_${++this.counter}`;
+      item.kind = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+      item.gx = gx;
+      item.gy = gy;
+      item.x = x;
+      item.y = y;
+      state.powerUps.push(item);
+      return;
+    }
+  }
+}

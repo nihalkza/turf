@@ -1,0 +1,18 @@
+{
+  "name": "territory-thief-frontend",
+  "version": "1.0.0",
+  "description": "Phaser 3 + Colyseus frontend for Territory Thief - No Mercy 1v1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "colyseus.js": "^0.15.0",
+    "phaser": "^3.87.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.6"
+  }
+}
