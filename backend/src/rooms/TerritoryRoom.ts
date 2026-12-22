@@ -25,6 +25,7 @@ export class TerritoryRoom extends Room<GameState> {
   private scores = new ScoreSystem();
   private rateLimiter = new InputRateLimiter(45, 1000);
   private chatLimiter = new InputRateLimiter(8, 5000);
+  private clientDeviceIds = new Map<string, string>();
 
   private lastTickAt = Date.now();
   private countdownAccum = 0;
@@ -162,7 +163,7 @@ export class TerritoryRoom extends Room<GameState> {
     this.setSimulationInterval(() => this.tick(), TICK_MS);
   }
 
-  onAuth(_client: Client, options: { create?: boolean; roomCode?: string } = {}): boolean {
+  onAuth(_client: Client, options: { create?: boolean; roomCode?: string; deviceId?: string } = {}): boolean {
     if (this.clients.length >= MAX_PLAYERS) {
       throw new ServerError(409, `Room is already full (${MAX_PLAYERS}/${MAX_PLAYERS} players).`);
     }
@@ -172,10 +173,27 @@ export class TerritoryRoom extends Room<GameState> {
         throw new ServerError(403, 'Invalid room code.');
       }
     }
+    const devId = typeof options.deviceId === 'string' ? options.deviceId.trim().slice(0, 64) : '';
+    if (devId) {
+      for (const [sid, existingDev] of this.clientDeviceIds.entries()) {
+        if (existingDev !== devId) continue;
+        const existingPlayer = this.state.players.get(sid);
+        if (existingPlayer && existingPlayer.connected) {
+          throw new ServerError(409, 'You are already in this room from this device.');
+        }
+        // Clean up stale disconnected session from the same device
+        this.state.players.delete(sid);
+        this.clientDeviceIds.delete(sid);
+      }
+    }
     return true;
   }
 
-  onJoin(client: Client, options: { name?: string } = {}): void {
+  onJoin(client: Client, options: { name?: string; deviceId?: string } = {}): void {
+    const devId = typeof options.deviceId === 'string' ? options.deviceId.trim().slice(0, 64) : '';
+    if (devId) {
+      this.clientDeviceIds.set(client.sessionId, devId);
+    }
     const usedIndices = new Set<number>();
     this.state.players.forEach(p => usedIndices.add(p.playerIndex));
     let playerIndex = 1;
@@ -222,9 +240,9 @@ export class TerritoryRoom extends Room<GameState> {
     player.connected = false;
 
     const inActiveMatch = this.state.phase === 'countdown' || this.state.phase === 'playing';
-    if (!consented && inActiveMatch) {
+    if (!consented && (inActiveMatch || this.state.phase === 'lobby')) {
       try {
-        await this.allowReconnection(client, 20);
+        await this.allowReconnection(client, this.state.phase === 'lobby' ? 15 : 8);
         player.connected = true;
         client.send('territorySync', {
           rle: this.territory.encodeRle(),
@@ -239,6 +257,7 @@ export class TerritoryRoom extends Room<GameState> {
     this.rateLimiter.remove(client.sessionId);
     this.chatLimiter.remove(client.sessionId);
     this.movement.removePlayer(client.sessionId);
+    this.clientDeviceIds.delete(client.sessionId);
 
     if (inActiveMatch) {
       player.alive = false;
@@ -264,10 +283,11 @@ export class TerritoryRoom extends Room<GameState> {
       if (alivePlayers.length === 1) {
         const survivor = alivePlayers[0]!;
         this.scores.updateScores(this.state, this.territory);
-        this.finishMatch(survivor.sessionId, `${player.name} left — ${survivor.name} is the last survivor!`, false);
+        this.finishMatch(survivor.sessionId, `${player.name} exited the game! ${survivor.name} wins!`, false);
       } else if (alivePlayers.length === 0) {
         this.state.phase = 'ended';
       }
+      this.syncRoomMetadata();
       return;
     }
 
@@ -607,10 +627,10 @@ export class TerritoryRoom extends Room<GameState> {
           x: bx,
           y: by,
           stages: [
-            { at: now + 150, rCells: 1.25 },
-            { at: now + 360, rCells: 2.5 },
-            { at: now + 570, rCells: 3.75 },
-            { at: now + 780, rCells: 5.0 }
+            { at: now + 180, rCells: 2.0 },
+            { at: now + 440, rCells: 4.0 },
+            { at: now + 700, rCells: 6.0 },
+            { at: now + 960, rCells: 8.0 }
           ]
         });
         this.broadcast('areaBlastFx', {
@@ -618,8 +638,8 @@ export class TerritoryRoom extends Room<GameState> {
           x: bx,
           y: by,
           color: puEvent.pickedUpBy.color,
-          maxRadius: 100,
-          durationMs: 840
+          maxRadius: 160,
+          durationMs: 1000
         });
       }
     }

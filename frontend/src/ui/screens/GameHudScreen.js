@@ -48,10 +48,13 @@ export function createGameHudScreen(root, actions) {
 
     <div id="pu-toast" class="pu-toast hidden"></div>
     <div id="respawn-banner" class="pu-toast hidden" style="top:50%;transform:translate(-50%,-50%);font-size:0.95rem;padding:12px 20px;border-color:#ef4444;"></div>
-    <div id="spectate-bar" class="pu-toast hidden" style="top:auto;bottom:92px;pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 12px;">
-      <button id="spec-prev-btn" class="chip-btn" style="padding:4px 9px;">◀</button>
-      <span id="spec-label">👁️ SPECTATING</span>
-      <button id="spec-next-btn" class="chip-btn" style="padding:4px 9px;">▶</button>
+    <div id="spectate-bar" class="pu-toast hidden" style="top:auto;bottom:78px;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 14px;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="spec-prev-btn" class="chip-btn" style="padding:4px 9px;">◀</button>
+        <span id="spec-label">👁️ SPECTATING</span>
+        <button id="spec-next-btn" class="chip-btn" style="padding:4px 9px;">▶</button>
+      </div>
+      <button id="spec-rejoin-btn" class="btn btn-primary" style="width:100%;padding:7px 14px;font-size:0.78rem;border-radius:999px;">🔄 REJOIN / NEW GAME</button>
     </div>
     <div id="countdown-banner" class="countdown-banner hidden">3</div>
 
@@ -122,6 +125,10 @@ export function createGameHudScreen(root, actions) {
     soundManager.playClick();
     actions.onCycleSpectate?.(1);
   };
+  el.querySelector('#spec-rejoin-btn').onclick = () => {
+    soundManager.playClick();
+    actions.onRejoinNewGame?.();
+  };
 
   const PU_DESCRIPTIONS = {
     SPEED: '⚡ SPEED BOOST — +45% move speed (5s)',
@@ -130,7 +137,7 @@ export function createGameHudScreen(root, actions) {
     DOUBLE_CAPTURE: '2X DOUBLE — 2x capture points (8s)',
     RADAR: '📡 RADAR — Reveals all enemies (6s)',
     ZOOM_OUT: '🔭 ZOOM OUT — Wide arena camera view (8s)',
-    AREA_BLAST: '💥 2x2 BLAST — Captures expanding circle around you'
+    AREA_BLAST: '💥 4x4 BLAST — Captures huge expanding circle around you'
   };
 
   el.querySelector('#pause-btn').onclick = () => {

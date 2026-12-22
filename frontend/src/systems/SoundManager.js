@@ -1,16 +1,88 @@
+const AUDIO_FILES = [
+  'click',
+  'capture',
+  'countdown',
+  'victory',
+  'shield_block',
+  'teleport',
+  'cut_happy',
+  'cut_sad',
+  'power_speed',
+  'power_shield',
+  'power_teleport',
+  'power_double',
+  'power_radar',
+  'power_zoom_out',
+  'power_area_blast',
+  'menu_bg',
+  'game_bg'
+];
+
 class SoundManager {
   constructor() {
+    this.sfxEnabled = this.readBool('tt_sfx_enabled', true);
+    this.musicEnabled = this.readBool('tt_music_enabled', true);
+    this.gameBgVolumePct = this.readNumber('tt_game_bg_vol', 20, 0, 100);
     this.ctx = null;
-    this.sfxEnabled = false;
-    this.musicEnabled = false;
-    this.musicTimer = null;
-    this.noteIdx = 0;
+    this.masterGain = null;
+    this.rawCache = new Map();
+    this.bufferCache = new Map();
+    this.missingFiles = new Set();
+    this.lastPlayedAt = new Map();
+    this.preloadStarted = false;
+    this.desiredBgTrack = 'none';
+    this.activeBgTrack = 'none';
+    this.activeBgSource = null;
+    this.activeBgGain = null;
+
+    if (typeof window !== 'undefined') {
+      // Pre-fetch raw .mp3 bytes immediately so zero network wait during gameplay
+      this.preloadRawFiles();
+
+      const unlock = () => {
+        const ctx = this.ensureCtx();
+        if (!ctx) return;
+        this.decodeAllPending();
+        if (ctx.state === 'suspended') {
+          ctx.resume().then(() => this.syncBgTrack()).catch(() => {});
+        } else {
+          this.syncBgTrack();
+          window.removeEventListener('pointerdown', unlock, true);
+          window.removeEventListener('touchstart', unlock, true);
+          window.removeEventListener('click', unlock, true);
+          window.removeEventListener('keydown', unlock, true);
+        }
+      };
+      window.addEventListener('pointerdown', unlock, true);
+      window.addEventListener('touchstart', unlock, true);
+      window.addEventListener('click', unlock, true);
+      window.addEventListener('keydown', unlock, true);
+    }
+  }
+
+  readBool(key, fallback) {
+    if (typeof localStorage === 'undefined') return fallback;
+    const val = localStorage.getItem(key);
+    return val === null ? fallback : val === 'true';
+  }
+
+  readNumber(key, fallback, min, max) {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    if (raw === null) return fallback;
+    const num = Number(raw);
+    return Number.isFinite(num) ? Math.max(min, Math.min(max, num)) : fallback;
   }
 
   ensureCtx() {
-    if (!this.ctx) {
+    if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) this.ctx = new AudioCtx();
+      if (AudioCtx) {
+        this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.setValueAtTime(0.65, this.ctx.currentTime);
+        this.masterGain.connect(this.ctx.destination);
+      }
     }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -18,96 +90,287 @@ class SoundManager {
     return this.ctx;
   }
 
+  preloadRawFiles() {
+    if (this.preloadStarted) return;
+    this.preloadStarted = true;
+    for (const key of AUDIO_FILES) {
+      fetch(`./audio/${key}.mp3`)
+        .then(res => (res.ok ? res.arrayBuffer() : Promise.reject()))
+        .then(buf => {
+          this.rawCache.set(key, buf);
+          if (this.ctx) this.decodeKey(key, buf);
+        })
+        .catch(() => {
+          this.missingFiles.add(key);
+        });
+    }
+  }
+
+  decodeAllPending() {
+    for (const [key, buf] of this.rawCache.entries()) {
+      if (!this.bufferCache.has(key)) {
+        this.decodeKey(key, buf);
+      }
+    }
+  }
+
+  async decodeKey(key, arrayBuf) {
+    const ctx = this.ensureCtx();
+    if (!ctx || this.bufferCache.has(key)) return;
+    try {
+      const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+      const trimmedOffset = this.findSoundStartSec(decoded);
+      this.bufferCache.set(key, { buffer: decoded, offsetSec: trimmedOffset });
+      if ((key === 'menu_bg' && this.desiredBgTrack === 'menu') || (key === 'game_bg' && this.desiredBgTrack === 'game')) {
+        this.syncBgTrack();
+      }
+    } catch {
+      this.missingFiles.add(key);
+    }
+  }
+
+  /**
+   * Finds the first audible sample (skips leading MP3 encoder silence for instant trigger).
+   */
+  findSoundStartSec(audioBuffer) {
+    const data = audioBuffer.getChannelData(0);
+    const maxScan = Math.min(data.length, Math.floor(audioBuffer.sampleRate * 0.6));
+    for (let i = 0; i < maxScan; i++) {
+      if (Math.abs(data[i]) > 0.01) {
+        return Math.max(0, (i - 64) / audioBuffer.sampleRate);
+      }
+    }
+    return 0;
+  }
+
   setSfxEnabled(enabled) {
-    this.sfxEnabled = !!enabled;
-    if (this.sfxEnabled) this.ensureCtx();
+    const val = !!enabled;
+    this.sfxEnabled = val;
+    this.musicEnabled = val;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('tt_sfx_enabled', String(val));
+      localStorage.setItem('tt_music_enabled', String(val));
+    }
+    if (val) {
+      this.ensureCtx();
+      this.decodeAllPending();
+    }
+    this.syncBgTrack();
   }
 
   setMusicEnabled(enabled) {
-    this.musicEnabled = !!enabled;
-    if (this.musicEnabled) {
-      this.ensureCtx();
-      this.startMusicLoop();
-    } else if (this.musicTimer) {
-      clearInterval(this.musicTimer);
-      this.musicTimer = null;
+    this.setSfxEnabled(enabled);
+  }
+
+  isMuted() {
+    return !this.sfxEnabled;
+  }
+
+  setMuted(muted) {
+    this.setSfxEnabled(!muted);
+  }
+
+  suspendForBackground() {
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
     }
   }
 
-  tone(freq, dur = 0.12, type = 'sine', vol = 0.08, delay = 0) {
+  resumeFromBackground() {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (!this.sfxEnabled) return;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().then(() => this.syncBgTrack()).catch(() => {});
+    } else {
+      this.syncBgTrack();
+    }
+  }
+
+  setGameBgVolumePct(pct) {
+    const num = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    this.gameBgVolumePct = num;
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('tt_game_bg_vol', String(num));
+    }
+    this.syncBgTrack();
+  }
+
+  /**
+   * Switches looping background audio: 'menu' (plays until game starts) or 'game' (2% soft engage bg) or 'none'.
+   */
+  setBgTrack(track) {
+    const next = track === 'menu' || track === 'game' ? track : 'none';
+    if (this.desiredBgTrack === next && this.activeBgTrack === next) return;
+    this.desiredBgTrack = next;
+    this.syncBgTrack();
+  }
+
+  stopBgLoop() {
+    if (this.activeBgSource) {
+      try {
+        this.activeBgSource.stop();
+      } catch {
+        // already stopped
+      }
+      this.activeBgSource = null;
+    }
+    this.activeBgGain = null;
+    this.activeBgTrack = 'none';
+  }
+
+  syncBgTrack() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.sfxEnabled || !this.musicEnabled || this.desiredBgTrack === 'none') {
+      this.stopBgLoop();
+      return;
+    }
+
+    const fileKey = this.desiredBgTrack === 'game' ? 'game_bg' : 'menu_bg';
+    const targetVol = this.desiredBgTrack === 'game' ? this.gameBgVolumePct / 100 : 0.22;
+    if (this.missingFiles.has(fileKey)) {
+      this.stopBgLoop();
+      return;
+    }
+
+    const ctx = this.ensureCtx();
+    if (!ctx || ctx.state === 'suspended') return;
+
+    const entry = this.bufferCache.get(fileKey);
+    if (!entry) {
+      const raw = this.rawCache.get(fileKey);
+      if (raw) this.decodeKey(fileKey, raw);
+      return;
+    }
+
+    if (this.activeBgTrack === this.desiredBgTrack && this.activeBgSource) {
+      if (this.activeBgGain) {
+        this.activeBgGain.gain.setTargetAtTime(targetVol, ctx.currentTime, 0.15);
+      }
+      return;
+    }
+
+    this.stopBgLoop();
+    const src = ctx.createBufferSource();
+    src.buffer = entry.buffer;
+    src.loop = true;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(targetVol, ctx.currentTime + 0.35);
+
+    src.connect(gain);
+    gain.connect(this.masterGain || ctx.destination);
+    src.start(0, entry.offsetSec || 0);
+
+    this.activeBgSource = src;
+    this.activeBgGain = gain;
+    this.activeBgTrack = this.desiredBgTrack;
+  }
+
+  canPlay(key, minGapMs = 90) {
+    const now = performance.now();
+    const prev = this.lastPlayedAt.get(key) || 0;
+    if (now - prev < minGapMs) return false;
+    this.lastPlayedAt.set(key, now);
+    return true;
+  }
+
+  /**
+   * Plays pre-decoded AudioBuffer immediately (< 5ms latency) with gentle fade-in/out.
+   */
+  playFile(fileKey, volume = 0.55) {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.sfxEnabled || !this.canPlay(fileKey)) return;
+    if (this.missingFiles.has(fileKey)) return;
+
     const ctx = this.ensureCtx();
     if (!ctx) return;
 
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
+    const entry = this.bufferCache.get(fileKey);
+    if (!entry) {
+      const raw = this.rawCache.get(fileKey);
+      if (raw) {
+        this.decodeKey(fileKey, raw).then(() => {
+          const decoded = this.bufferCache.get(fileKey);
+          if (decoded && this.sfxEnabled) this.playBuffer(ctx, decoded, volume);
+        });
+      }
+      return;
+    }
+
+    this.playBuffer(ctx, entry, volume);
+  }
+
+  playBuffer(ctx, entry, volume) {
+    const { buffer, offsetSec } = entry;
+    const playDur = Math.max(0.05, buffer.duration - offsetSec);
+    const now = ctx.currentTime;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
     const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(vol, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    gain.gain.setValueAtTime(0.01, now);
+    gain.gain.linearRampToValueAtTime(volume, now + Math.min(0.02, playDur * 0.15));
+    if (playDur > 0.16) {
+      gain.gain.setValueAtTime(volume, now + playDur - 0.14);
+      gain.gain.linearRampToValueAtTime(0.001, now + playDur);
+    }
+
+    src.connect(gain);
+    gain.connect(this.masterGain || ctx.destination);
+    src.start(now, offsetSec);
   }
 
   playClick() {
-    this.tone(520, 0.06, 'triangle', 0.06);
+    this.playFile('click');
   }
 
   playCapture() {
-    this.tone(440, 0.1, 'sine', 0.08, 0);
-    this.tone(660, 0.14, 'triangle', 0.08, 0.05);
+    this.playFile('capture');
   }
 
-  playPowerUp() {
-    this.tone(523.25, 0.09, 'sine', 0.08, 0);
-    this.tone(659.25, 0.09, 'sine', 0.08, 0.06);
-    this.tone(783.99, 0.14, 'triangle', 0.09, 0.12);
+  playPowerUp(kind = 'SPEED') {
+    const map = {
+      SPEED: 'power_speed',
+      SHIELD: 'power_shield',
+      TELEPORT: 'power_teleport',
+      DOUBLE_CAPTURE: 'power_double',
+      RADAR: 'power_radar',
+      ZOOM_OUT: 'power_zoom_out',
+      AREA_BLAST: 'power_area_blast'
+    };
+    this.playFile(map[kind] || 'power_speed');
   }
 
-  playEliminate() {
-    this.tone(240, 0.18, 'sawtooth', 0.09, 0);
-    this.tone(130, 0.28, 'sawtooth', 0.08, 0.09);
+  playAreaBlast() {
+    this.playFile('power_area_blast');
   }
 
-  playCountdown(val) {
-    if (val === 0) {
-      this.tone(880, 0.22, 'triangle', 0.1);
-    } else {
-      this.tone(440, 0.12, 'sine', 0.08);
-    }
+  playShieldBlock() {
+    this.playFile('shield_block');
+  }
+
+  playTeleport() {
+    this.playFile('teleport');
+  }
+
+  playCutHappy() {
+    this.playFile('cut_happy');
+  }
+
+  playCutSad() {
+    this.playFile('cut_sad');
+  }
+
+  playEliminate() {}
+
+  playCountdown() {
+    this.playFile('countdown');
   }
 
   playVictory() {
-    const notes = [523.25, 659.25, 783.99, 1046.5];
-    notes.forEach((n, idx) => this.tone(n, 0.18, 'triangle', 0.09, idx * 0.09));
-  }
-
-  startMusicLoop() {
-    if (this.musicTimer) return;
-    const scale = [130.81, 155.56, 174.61, 196.0, 233.08, 196.0];
-    this.musicTimer = setInterval(() => {
-      if (!this.musicEnabled) return;
-      const ctx = this.ensureCtx();
-      if (!ctx) return;
-      const freq = scale[this.noteIdx % scale.length];
-      this.noteIdx++;
-      const now = ctx.currentTime;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(0.025, now + 0.08);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.58);
-    }, 600);
+    this.playFile('victory');
   }
 }
 

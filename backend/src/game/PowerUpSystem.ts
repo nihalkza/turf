@@ -4,8 +4,9 @@ import { CELL_SIZE, GRID_SIZE } from './MovementSystem';
 import { TerritorySystem } from './TerritorySystem';
 
 const POWERUP_TYPES: PowerUpType[] = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR', 'ZOOM_OUT', 'AREA_BLAST'];
-const MAX_ACTIVE_POWERUPS = 4;
-const SPAWN_INTERVAL_MS = 8000;
+const MAX_ACTIVE_POWERUPS = 5;
+const SPAWN_INTERVAL_MS = 7500;
+const AREA_BLAST_INTERVAL_MS = 10000;
 
 export const POWERUP_DURATIONS_MS = {
   SPEED: 5000,
@@ -13,16 +14,18 @@ export const POWERUP_DURATIONS_MS = {
   DOUBLE_CAPTURE: 8000,
   RADAR: 6000,
   ZOOM_OUT: 8000,
-  AREA_BLAST_FREEZE: 860,
+  AREA_BLAST_FREEZE: 1020,
   TELEPORT_COOLDOWN: 10000
 };
 
 export class PowerUpSystem {
   private nextSpawnAt = 0;
+  private nextAreaBlastAt = 0;
   private counter = 0;
 
   reset(now: number): void {
-    this.nextSpawnAt = now + 4500;
+    this.nextSpawnAt = now + 4000;
+    this.nextAreaBlastAt = now + 5000;
     this.counter = 0;
   }
 
@@ -48,7 +51,16 @@ export class PowerUpSystem {
       }
     }
 
-    // 2. Random spawning
+    // 2. Guaranteed 4x4 AREA_BLAST spawn every 10 seconds
+    if (now >= this.nextAreaBlastAt) {
+      this.nextAreaBlastAt = now + AREA_BLAST_INTERVAL_MS;
+      const hasBlast = state.powerUps.some(p => p && p.kind === 'AREA_BLAST');
+      if (!hasBlast && state.powerUps.length < MAX_ACTIVE_POWERUPS + 1) {
+        this.spawnOne(state, territory, 'AREA_BLAST');
+      }
+    }
+
+    // 3. Random spawning
     if (now >= this.nextSpawnAt && state.powerUps.length < MAX_ACTIVE_POWERUPS) {
       this.nextSpawnAt = now + SPAWN_INTERVAL_MS;
       this.spawnOne(state, territory);
@@ -83,7 +95,7 @@ export class PowerUpSystem {
     }
   }
 
-  private spawnOne(state: GameState, territory: TerritorySystem): void {
+  private spawnOne(state: GameState, territory: TerritorySystem, forcedKind?: PowerUpType): void {
     for (let attempt = 0; attempt < 25; attempt++) {
       const angle = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
@@ -100,7 +112,7 @@ export class PowerUpSystem {
 
       const item = new PowerUpItem();
       item.id = `pu_${++this.counter}`;
-      item.kind = POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
+      item.kind = forcedKind || POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)];
       item.gx = gx;
       item.gy = gy;
       item.x = x;

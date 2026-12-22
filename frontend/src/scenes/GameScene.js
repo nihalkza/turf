@@ -23,8 +23,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
-    if (this.textures.exists('arena-bg')) {
-      this.bgImage = this.add.image(1000, 1000, 'arena-bg').setDepth(0);
+    const bgKeys = ['arena-bg-1', 'arena-bg-2', 'arena-bg-3'].filter(k => this.textures.exists(k));
+    if (bgKeys.length > 0) {
+      const chosenBg = bgKeys[Math.floor(Math.random() * bgKeys.length)];
+      this.bgImage = this.add.image(1000, 1000, chosenBg).setDepth(0);
       const scale = Math.max(2200 / this.bgImage.width, 2200 / this.bgImage.height);
       this.bgImage.setScale(scale).setAlpha(0.75);
     }
@@ -56,30 +58,47 @@ export class GameScene extends Phaser.Scene {
       }),
       roomManager.on('territoryDelta', msg => {
         this.territory?.applyDelta(msg.ownerIndex, msg.cells, msg.clearedCells);
-        soundManager.playCapture();
+        const myId = roomManager.room?.sessionId;
+        const myPlayer = myId ? roomManager.room?.state?.players?.get(myId) : null;
+        if (myPlayer && msg.ownerIndex === myPlayer.playerIndex && msg.cells?.length > 0) {
+          soundManager.playCapture();
+        }
       }),
       roomManager.on('powerUpPickup', msg => {
-        soundManager.playPowerUp();
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playPowerUp(msg.kind);
+        }
         this.spawnBurst(msg.x, msg.y, 0xfacc15, 16);
       }),
       roomManager.on('shieldDeflect', msg => {
-        soundManager.playPowerUp();
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playShieldBlock();
+        }
         this.spawnBurst(msg.x, msg.y, 0x38bdf8, 18);
         this.spawnEmojiReaction(msg.x, msg.y, '🛡️');
       }),
       roomManager.on('teleportFx', msg => {
-        soundManager.playPowerUp();
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playTeleport();
+        }
         const col = parseInt((msg.color || '#00d4ff').replace('#', ''), 16);
         this.spawnBurst(msg.fromX, msg.fromY, col, 14);
         this.spawnBurst(msg.toX, msg.toY, col, 22);
       }),
       roomManager.on('areaBlastFx', msg => {
-        soundManager.playCapture();
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playAreaBlast();
+        }
         const col = parseInt((msg.color || '#f97316').replace('#', ''), 16);
-        this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 100, msg.durationMs || 840);
+        this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 160, msg.durationMs || 1000);
       }),
       roomManager.on('playerEliminated', msg => {
-        soundManager.playEliminate();
+        const myId = roomManager.room?.sessionId;
+        if (msg.winnerSessionId && msg.winnerSessionId === myId) {
+          soundManager.playCutHappy();
+        } else if (msg.loserSessionId === myId) {
+          soundManager.playCutSad();
+        }
         const col = parseInt((msg.color || '#ef4444').replace('#', ''), 16);
         const cx = typeof msg.cutX === 'number' ? msg.cutX : msg.x;
         const cy = typeof msg.cutY === 'number' ? msg.cutY : msg.y;

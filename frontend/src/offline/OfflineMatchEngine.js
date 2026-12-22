@@ -2,7 +2,7 @@ const GRID_SIZE = 100;
 const CELL_SIZE = 20;
 const ARENA_PIXELS = GRID_SIZE * CELL_SIZE;
 const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
-const BASE_SPEED = 220;
+const BASE_SPEED = 265;
 const SPEED_BOOST_MULT = 1.45;
 const BOUNDARY_SPEED_MULT = 1.24;
 const TURN_SPEED = 11.5;
@@ -91,8 +91,11 @@ export class OfflineMatchEngine {
     this.tickTimer = null;
     this.puCounter = 0;
     this.nextPuAt = 0;
+    this.nextAreaBlastAt = 0;
     this.countdownAccum = 0;
     this.lastTickAt = Date.now();
+    this.paused = false;
+    this.pausedAt = 0;
 
     this.state = {
       roomCode: 'OFFLINE',
@@ -175,6 +178,36 @@ export class OfflineMatchEngine {
     }
   }
 
+  pause() {
+    if (this.paused) return;
+    this.paused = true;
+    this.pausedAt = Date.now();
+  }
+
+  resume() {
+    if (!this.paused) return;
+    const now = Date.now();
+    const delta = Math.max(0, now - this.pausedAt);
+    this.paused = false;
+    this.lastTickAt = now;
+    this.nextPuAt += delta;
+    this.nextAreaBlastAt += delta;
+    if (this.pendingFinish) this.pendingFinish.at += delta;
+    for (const blast of this.pendingBlasts) {
+      for (const st of blast.stages) st.at += delta;
+    }
+    this.state.players.forEach(p => {
+      if (p.speedUntil > 0) p.speedUntil += delta;
+      if (p.shieldUntil > 0) p.shieldUntil += delta;
+      if (p.doubleUntil > 0) p.doubleUntil += delta;
+      if (p.radarUntil > 0) p.radarUntil += delta;
+      if (p.zoomOutUntil > 0) p.zoomOutUntil += delta;
+      if (p.freezeUntil > 0) p.freezeUntil += delta;
+      if (p.teleportCooldownUntil > 0) p.teleportCooldownUntil += delta;
+      if (p.respawnAt > 0) p.respawnAt += delta;
+    });
+  }
+
   resetMatch() {
     this.grid.fill(0);
     this.trailCells.clear();
@@ -187,6 +220,7 @@ export class OfflineMatchEngine {
 
     const now = Date.now();
     this.nextPuAt = now + 4000;
+    this.nextAreaBlastAt = now + 5000;
     this.countdownAccum = 0;
     this.lastTickAt = now;
 
@@ -209,13 +243,19 @@ export class OfflineMatchEngine {
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
 
-    const roster = [
-      { sid: this.sessionId, name: this.playerName, isBot: false },
-      { sid: 'bot_1', name: pool[0], isBot: true },
-      { sid: 'bot_2', name: pool[1], isBot: true },
-      { sid: 'bot_3', name: pool[2], isBot: true },
-      { sid: 'bot_4', name: pool[3], isBot: true }
-    ];
+    const roster =
+      this.gameMode === 'endless'
+        ? [
+            { sid: this.sessionId, name: this.playerName, isBot: false },
+            { sid: 'bot_1', name: pool[0], isBot: true }
+          ]
+        : [
+            { sid: this.sessionId, name: this.playerName, isBot: false },
+            { sid: 'bot_1', name: pool[0], isBot: true },
+            { sid: 'bot_2', name: pool[1], isBot: true },
+            { sid: 'bot_3', name: pool[2], isBot: true },
+            { sid: 'bot_4', name: pool[3], isBot: true }
+          ];
 
     roster.forEach((entry, idx) => {
       const pIdx = idx + 1;
@@ -259,6 +299,7 @@ export class OfflineMatchEngine {
 
       if (entry.isBot) {
         this.botBrains.set(entry.sid, {
+          level: this.gameMode === 'endless' ? 8 : 6,
           nextThinkAt: 0,
           mode: 'expand',
           turnAt: now + 900 + Math.random() * 900,
@@ -307,6 +348,7 @@ export class OfflineMatchEngine {
   }
 
   tick() {
+    if (this.paused) return;
     const now = Date.now();
     const dt = Math.min(0.05, (now - this.lastTickAt) / 1000);
     this.lastTickAt = now;
@@ -563,7 +605,8 @@ export class OfflineMatchEngine {
   thinkBot(bot, allPlayers, now) {
     const brain = this.botBrains.get(bot.sessionId);
     if (!brain || now < brain.nextThinkAt) return;
-    brain.nextThinkAt = now + 150 + Math.random() * 80;
+    const isPro = brain.level >= 8;
+    brain.nextThinkAt = now + (isPro ? 75 + Math.random() * 40 : 150 + Math.random() * 80);
 
     const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.x / CELL_SIZE)));
     const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.y / CELL_SIZE)));
@@ -576,7 +619,7 @@ export class OfflineMatchEngine {
       let minEnemyToTrail = Infinity;
       for (const other of allPlayers) {
         if (!other.alive || other.sessionId === bot.sessionId) continue;
-        for (let i = 0; i < bot.trail.length; i += 2) {
+        for (let i = 0; i < bot.trail.length; i += isPro ? 1 : 2) {
           const tp = bot.trail[i];
           const d = Math.hypot(other.x - tp.x, other.y - tp.y);
           if (d < minEnemyToTrail) minEnemyToTrail = d;
@@ -584,9 +627,11 @@ export class OfflineMatchEngine {
         const dHead = Math.hypot(other.x - bot.x, other.y - bot.y);
         if (dHead < minEnemyToTrail) minEnemyToTrail = dHead;
       }
-      if (minEnemyToTrail < 210 || trailLen > 24 || now >= brain.returnAt) {
+      const dangerDist = isPro ? 245 : 210;
+      const maxTrail = isPro ? 32 : 24;
+      if (minEnemyToTrail < dangerDist || trailLen > maxTrail || now >= brain.returnAt) {
         threatened = true;
-        if (bot.hasTeleport && minEnemyToTrail < 155) {
+        if (bot.hasTeleport && minEnemyToTrail < (isPro ? 180 : 155)) {
           this.tryTeleportPlayer(bot, now);
           return;
         }
@@ -601,13 +646,13 @@ export class OfflineMatchEngine {
       }
     }
 
-    // 2. Opportunistic hunting: look for an exposed enemy trail within 290px
+    // 2. Opportunistic hunting: look for an exposed enemy trail
     let bestPrey = null;
-    let bestPreyDist = 290;
+    let bestPreyDist = isPro ? 380 : 290;
     for (const other of allPlayers) {
       if (!other.alive || other.sessionId === bot.sessionId || other.shieldUntil > now) continue;
       if (!other.trail || other.trail.length < 2) continue;
-      for (let i = 0; i < other.trail.length; i += 2) {
+      for (let i = 0; i < other.trail.length; i += isPro ? 1 : 2) {
         const tp = other.trail[i];
         const d = Math.hypot(tp.x - bot.x, tp.y - bot.y);
         if (d < bestPreyDist) {
@@ -617,18 +662,25 @@ export class OfflineMatchEngine {
       }
     }
 
-    if (bestPrey && (onHome || trailLen < 14)) {
+    if (bestPrey && (onHome || trailLen < (isPro ? 20 : 14))) {
       this.targetAngles.set(bot.sessionId, Math.atan2(bestPrey.y - bot.y, bestPrey.x - bot.x));
       return;
     }
 
     // 3. Grab nearby power-up if safe
-    if (trailLen < 14) {
+    if (trailLen < (isPro ? 22 : 14)) {
+      let bestPu = null;
+      let bestPuDist = isPro ? 310 : 220;
       for (const pu of this.state.powerUps) {
-        if (Math.hypot(pu.x - bot.x, pu.y - bot.y) < 220) {
-          this.targetAngles.set(bot.sessionId, Math.atan2(pu.y - bot.y, pu.x - bot.x));
-          return;
+        const d = Math.hypot(pu.x - bot.x, pu.y - bot.y);
+        if (d < bestPuDist) {
+          bestPuDist = d;
+          bestPu = pu;
         }
+      }
+      if (bestPu) {
+        this.targetAngles.set(bot.sessionId, Math.atan2(bestPu.y - bot.y, bestPu.x - bot.x));
+        return;
       }
     }
 
@@ -643,7 +695,7 @@ export class OfflineMatchEngine {
 
     // 5. Normal loop carving
     if (onHome) {
-      brain.returnAt = now + 1500 + Math.random() * 1400;
+      brain.returnAt = now + (isPro ? 2000 : 1500) + Math.random() * 1400;
       if (now >= brain.turnAt) {
         brain.turnAt = now + 700 + Math.random() * 900;
         brain.desiredAngle = normalizeAngle(bot.angle + (Math.random() - 0.5) * 1.8);
@@ -682,9 +734,7 @@ export class OfflineMatchEngine {
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
-      const diff = normalizeAngle(target - player.angle);
-      const maxStep = TURN_SPEED * dt;
-      player.angle = normalizeAngle(player.angle + Math.max(-maxStep, Math.min(maxStep, diff)));
+      player.angle = normalizeAngle(target);
     }
     player.dirX = Math.cos(player.angle);
     player.dirY = Math.sin(player.angle);
@@ -944,7 +994,7 @@ export class OfflineMatchEngine {
         else if (kind === 'ZOOM_OUT') pickedBy.zoomOutUntil = now + 8000;
         else if (kind === 'TELEPORT') pickedBy.hasTeleport = true;
         else if (kind === 'AREA_BLAST') {
-          pickedBy.freezeUntil = now + 860;
+          pickedBy.freezeUntil = now + 1020;
           const bx = pickedBy.x;
           const by = pickedBy.y;
           this.pendingBlasts.push({
@@ -953,10 +1003,10 @@ export class OfflineMatchEngine {
             x: bx,
             y: by,
             stages: [
-              { at: now + 150, rCells: 1.25 },
-              { at: now + 360, rCells: 2.5 },
-              { at: now + 570, rCells: 3.75 },
-              { at: now + 780, rCells: 5.0 }
+              { at: now + 180, rCells: 2.0 },
+              { at: now + 440, rCells: 4.0 },
+              { at: now + 700, rCells: 6.0 },
+              { at: now + 960, rCells: 8.0 }
             ]
           });
           this.emitMsg('areaBlastFx', {
@@ -964,8 +1014,8 @@ export class OfflineMatchEngine {
             x: bx,
             y: by,
             color: pickedBy.color,
-            maxRadius: 100,
-            durationMs: 840
+            maxRadius: 160,
+            durationMs: 1000
           });
         }
         this.emitMsg('powerUpPickup', { sessionId: pickedBy.sessionId, kind, x: pu.x, y: pu.y });
@@ -973,8 +1023,27 @@ export class OfflineMatchEngine {
       }
     }
 
-    if (now >= this.nextPuAt && this.state.powerUps.length < 4) {
-      this.nextPuAt = now + 8000;
+    if (now >= this.nextAreaBlastAt) {
+      this.nextAreaBlastAt = now + 10000;
+      const hasBlast = this.state.powerUps.some(p => p && p.kind === 'AREA_BLAST');
+      if (!hasBlast && this.state.powerUps.length < 6) {
+        const angle = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
+        const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);
+        const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(angle) * r);
+        this.state.powerUps.push({
+          id: `pu_${++this.puCounter}`,
+          kind: 'AREA_BLAST',
+          gx,
+          gy,
+          x: gx * CELL_SIZE + CELL_SIZE * 0.5,
+          y: gy * CELL_SIZE + CELL_SIZE * 0.5
+        });
+      }
+    }
+
+    if (now >= this.nextPuAt && this.state.powerUps.length < 5) {
+      this.nextPuAt = now + 7500;
       const angle = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
       const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);

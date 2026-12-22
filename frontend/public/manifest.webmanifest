@@ -1,0 +1,26 @@
+{
+  "name": "TERRITORY THIEF — No Mercy Arena",
+  "short_name": "Territory Thief",
+  "description": "Capture territory, slice enemy trails, and conquer the arena in real-time 1v1, 5P online & offline battles!",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#050812",
+  "theme_color": "#00d4ff",
+  "categories": ["games", "action", "arcade"],
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -6,7 +6,9 @@ export class BootScene extends Phaser.Scene {
   }
 
   preload() {
-    this.load.image('arena-bg', './bg.avif');
+    this.load.image('arena-bg-1', './bg.avif');
+    this.load.image('arena-bg-2', './bg2.jpg');
+    this.load.image('arena-bg-3', './bg3.jpg');
   }
 
   create() {

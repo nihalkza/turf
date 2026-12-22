@@ -4,12 +4,28 @@ import { HTTP_SERVER_URL, WS_SERVER_URL } from '../config/environment.js';
 export class ColyseusClientWrapper {
   constructor() {
     this.client = new Colyseus.Client(WS_SERVER_URL);
+    this.deviceId = this.getOrCreateDeviceId();
+  }
+
+  getOrCreateDeviceId() {
+    try {
+      const key = 'tt_device_id';
+      let id = localStorage.getItem(key);
+      if (!id) {
+        id = `dev_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+        localStorage.setItem(key, id);
+      }
+      return id;
+    } catch {
+      return `dev_${Math.random().toString(36).slice(2, 10)}`;
+    }
   }
 
   async createPrivateRoom(playerName) {
     return this.client.create('territory', {
       create: true,
-      name: playerName
+      name: playerName,
+      deviceId: this.deviceId
     });
   }
 
@@ -38,7 +54,8 @@ export class ColyseusClientWrapper {
     return this.client.joinById(payload.roomId, {
       create: false,
       roomCode: code,
-      name: playerName
+      name: playerName,
+      deviceId: this.deviceId
     });
   }
 

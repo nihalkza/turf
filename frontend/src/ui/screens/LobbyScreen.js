@@ -13,6 +13,8 @@ export function createLobbyScreen(root, actions) {
   el.id = 'lobby-screen';
   el.className = 'screen hidden';
   el.innerHTML = `
+    <img class="menu-bg-img" src="./lobby-bg.jpg" alt="" />
+    <div class="menu-bg-overlay"></div>
     <div class="glass-card stack lobby-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <h2 style="margin:0;font-family:Orbitron,sans-serif;font-size:1.05rem;color:#f8fafc;">ARENA LOBBY</h2>
@@ -100,6 +102,91 @@ export function createLobbyScreen(root, actions) {
 
   let currentCode = '';
   let myReady = false;
+  let lastPlayerNames = [];
+  let lastUnreadyCount = 0;
+  let lastIsHost = false;
+  let lastChatAt = Date.now();
+  let systemMsgIdx = 0;
+
+  const SYSTEM_TIPS = [
+    '💡 PRO TIP: Arena boundary ke paas +24% extra speed milti hai — fast escape ke liye use karo!',
+    '💥 POWER SECRET: 4x4 Blast har 10s me spawn hota hai — touch karte hi huge area capture!',
+    '🛡️ DEFENSE: Shield active ho to 1 baar tail cut hone se bach sakte ho!',
+    '🔭 TACTIC: Zoom Out 8s ke liye poora battleground dikhata hai — hidden enemies spot karo!',
+    '✂️ CONQUEST: Opponent ka poora base gher lo — bina tail kate bhi wo eliminate ho jayega!'
+  ];
+
+  const streamChatMessage = ({ senderName, senderColor, text, typingMs = 950, wordMs = 80 }) => {
+    const row = document.createElement('div');
+    row.className = 'chat-line';
+    const sender = document.createElement('strong');
+    sender.style.color = senderColor || '#00d4ff';
+    sender.textContent = `${senderName}: `;
+
+    const body = document.createElement('span');
+    body.className = 'typing-dots';
+    body.textContent = 'typing...';
+
+    row.appendChild(sender);
+    row.appendChild(body);
+    chatMsgs.appendChild(row);
+    while (chatMsgs.children.length > 40) {
+      chatMsgs.removeChild(chatMsgs.firstChild);
+    }
+    chatMsgs.scrollTop = chatMsgs.scrollHeight;
+
+    const words = String(text).split(/\s+/).filter(Boolean);
+    setTimeout(() => {
+      if (!row.isConnected) return;
+      body.className = '';
+      body.textContent = '';
+      let idx = 0;
+      const timer = setInterval(() => {
+        if (!row.isConnected || idx >= words.length) {
+          clearInterval(timer);
+          return;
+        }
+        body.textContent += (idx === 0 ? '' : ' ') + words[idx];
+        idx++;
+        chatMsgs.scrollTop = chatMsgs.scrollHeight;
+      }, wordMs);
+    }, typingMs);
+  };
+
+  const appendSystemMsg = text => {
+    streamChatMessage({
+      senderName: '👑 GAME MASTER',
+      senderColor: '#facc15',
+      text,
+      typingMs: 1100,
+      wordMs: 85
+    });
+  };
+
+  setInterval(() => {
+    if (el.classList.contains('hidden') || document.hidden) return;
+    if (Date.now() - lastChatAt < 5000) return;
+
+    let msg = '';
+    const step = systemMsgIdx % 4;
+    systemMsgIdx++;
+
+    if (step === 0 && lastUnreadyCount > 0) {
+      msg = `⚡ ${lastUnreadyCount} player(s) abhi ready nahi hain — jaldi READY UP tap karo!`;
+    } else if (step === 1 && lastPlayerNames.length >= 2) {
+      msg = lastIsHost
+        ? '👑 Room Owner: Feel free to tap START MATCH anytime!'
+        : '👑 Room Owner kisi bhi waqt START MATCH kar sakte hain — stay sharp!';
+    } else if (step === 2 && lastPlayerNames.length >= 2) {
+      const pair = lastPlayerNames.slice(0, 3).join(' vs ');
+      msg = `🏆 Aaj ka crown kaun jeetega — ${pair}? Fast turns & smart loops hi jeetenge!`;
+    } else {
+      msg = SYSTEM_TIPS[Math.floor(Math.random() * SYSTEM_TIPS.length)];
+    }
+
+    appendSystemMsg(msg);
+    lastChatAt = Date.now();
+  }, 5500);
 
   // Keep bottom rounded chatbox cleanly above mobile virtual keyboard
   const syncViewportForKeyboard = () => {
@@ -188,20 +275,14 @@ export function createLobbyScreen(root, actions) {
 
   const appendChat = msg => {
     if (!msg || !msg.text) return;
-    const row = document.createElement('div');
-    row.className = 'chat-line';
-    const sender = document.createElement('strong');
-    sender.style.color = msg.color || '#00d4ff';
-    sender.textContent = `${msg.name || 'Player'}: `;
-    const body = document.createElement('span');
-    body.textContent = msg.text;
-    row.appendChild(sender);
-    row.appendChild(body);
-    chatMsgs.appendChild(row);
-    while (chatMsgs.children.length > 40) {
-      chatMsgs.removeChild(chatMsgs.firstChild);
-    }
-    chatMsgs.scrollTop = chatMsgs.scrollHeight;
+    lastChatAt = Date.now();
+    streamChatMessage({
+      senderName: msg.name || 'Player',
+      senderColor: msg.color || '#00d4ff',
+      text: msg.text,
+      typingMs: 320,
+      wordMs: 65
+    });
   };
 
   const render = (state, mySessionId) => {
@@ -271,6 +352,9 @@ export function createLobbyScreen(root, actions) {
         : 'Cut all rivals or hold the most territory (or 100%) to win!';
 
     const canStart = list.length >= 2;
+    lastPlayerNames = list.map(p => p.name);
+    lastUnreadyCount = list.filter(p => !p.ready).length;
+    lastIsHost = amHost;
     startBtn.classList.toggle('hidden', !amHost);
     startBtn.disabled = !canStart;
 
@@ -288,6 +372,7 @@ export function createLobbyScreen(root, actions) {
       errEl.textContent = '';
       el.style.height = '';
       el.style.top = '';
+      lastChatAt = 0;
       el.classList.remove('hidden');
     },
     hide: () => {

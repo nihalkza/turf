@@ -25,6 +25,7 @@ export class RoomManager {
   }
 
   async createRoom(name) {
+    if (this.room) await this.leaveRoom();
     this.isConsentedLeave = false;
     const room = await colyseusClient.createPrivateRoom(name);
     this.bindRoom(room);
@@ -32,6 +33,7 @@ export class RoomManager {
   }
 
   async joinRoom(code, name) {
+    if (this.room) await this.leaveRoom();
     this.isConsentedLeave = false;
     const room = await colyseusClient.joinByRoomCode(code, name);
     this.bindRoom(room);

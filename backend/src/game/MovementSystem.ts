@@ -3,10 +3,10 @@ import { PlayerState } from '../schemas/PlayerState';
 export const GRID_SIZE = 100;
 export const CELL_SIZE = 20;
 export const ARENA_PIXELS = GRID_SIZE * CELL_SIZE; // 2000 x 2000
-export const BASE_SPEED = 220;
+export const BASE_SPEED = 265;
 export const SPEED_BOOST_MULT = 1.45;
 export const BOUNDARY_SPEED_MULT = 1.24;
-export const TURN_SPEED = 11.5; // rad/s for responsive steering without instant 180 self-kill
+export const TURN_SPEED = 11.5;
 
 function normalizeAngle(a: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -44,9 +44,8 @@ export class MovementSystem {
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
-      const diff = normalizeAngle(target - player.angle);
-      const maxStep = TURN_SPEED * dt;
-      player.angle = normalizeAngle(player.angle + Math.max(-maxStep, Math.min(maxStep, diff)));
+      // Instant direction snap so 180-degree reversals (e.g. up -> down) respond immediately
+      player.angle = normalizeAngle(target);
     }
 
     player.dirX = Math.cos(player.angle);

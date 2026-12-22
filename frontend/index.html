@@ -3,7 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>TERRITORY THIEF — NO MERCY 1v1</title>
+  <title>TERRITORY THIEF — Capture • Slice • Conquer</title>
+  <meta name="description" content="Play TERRITORY THIEF! Capture territory, slice enemy trails, and dominate the neon arena in real-time multiplayer or offline 5P battles." />
+  <meta name="theme-color" content="#00d4ff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Territory Thief" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-512.png" />
+
+  <!-- Open Graph / Social Share Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="TERRITORY THIEF — Capture • Slice • Conquer" />
+  <meta property="og:description" content="Challenge friends in real-time 2–5P Cyber Arena or battle smart rivals offline! Slice trails, grab 4x4 Blast & Zoom Out powers, and claim 100% turf." />
+  <meta property="og:image" content="./splash.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="TERRITORY THIEF — Capture • Slice • Conquer" />
+  <meta name="twitter:description" content="Real-time neon territory capture arena. Play online with friends or offline Solo Blitz!" />
+  <meta name="twitter:image" content="./splash.jpg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=Orbitron:wght@600;700;800;900&display=swap" rel="stylesheet" />
@@ -12,6 +30,19 @@
   <div id="app">
     <div id="phaser-root"></div>
     <div id="ui-root"></div>
+    <div id="splash-screen" class="splash-screen">
+      <img class="splash-bg" src="./splash.jpg" alt="Territory Thief" />
+      <div class="splash-vignette"></div>
+      <div class="splash-content">
+        <div class="splash-badge">ARCADE TERRITORY BATTLE</div>
+        <h1 class="splash-title">TERRITORY THIEF</h1>
+        <p class="splash-sub">CAPTURE • SLICE • CONQUER</p>
+      </div>
+      <div class="splash-footer">
+        <div class="splash-bar-track"><div class="splash-bar-fill"></div></div>
+        <div class="splash-hint">LOADING ARENA... (TAP TO ENTER)</div>
+      </div>
+    </div>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

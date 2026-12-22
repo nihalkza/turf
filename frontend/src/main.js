@@ -1,6 +1,8 @@
 import './styles/main.css';
 import { createPhaserGame } from './game/GameConfig.js';
 import { roomManager } from './multiplayer/RoomManager.js';
+import { soundManager } from './systems/SoundManager.js';
+import { statsManager } from './systems/StatsManager.js';
 import { createModals } from './ui/components/Modals.js';
 import { createGameHudScreen } from './ui/screens/GameHudScreen.js';
 import { createLobbyScreen } from './ui/screens/LobbyScreen.js';
@@ -9,12 +11,32 @@ import { createResultScreen } from './ui/screens/ResultScreen.js';
 
 const uiRoot = document.getElementById('ui-root');
 const phaserRoot = document.getElementById('phaser-root');
+const splashEl = document.getElementById('splash-screen');
 const game = createPhaserGame('phaser-root');
+
+if (splashEl) {
+  let dismissed = false;
+  const dismissSplash = () => {
+    if (dismissed) return;
+    dismissed = true;
+    splashEl.classList.add('splash-hide');
+    setTimeout(() => splashEl.remove(), 480);
+  };
+  splashEl.addEventListener('click', dismissSplash);
+  setTimeout(dismissSplash, 2250);
+}
 
 let activeScreen = 'menu';
 let lastPhase = '';
 
 const modals = createModals(uiRoot);
+soundManager.setBgTrack('menu');
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
 
 const menuScreen = createMenuScreen(uiRoot, {
   onCreateRoom: async name => {
@@ -25,10 +47,11 @@ const menuScreen = createMenuScreen(uiRoot, {
     await roomManager.joinRoom(code, name);
     switchToLobby();
   },
-  onPlayOffline: name => {
-    roomManager.startOfflineMatch(name, 'win');
+  onPlayOffline: (name, mode = 'win') => {
+    roomManager.startOfflineMatch(name, mode);
   },
   onOpenHow: () => modals.openHow(),
+  onOpenStats: () => modals.openStats(),
   onOpenSettings: () => modals.openSettings()
 });
 
@@ -65,6 +88,16 @@ const hudScreen = createGameHudScreen(uiRoot, {
     if (roomManager.room?.state) {
       hudScreen.render(roomManager.room.state, roomManager.room.sessionId, roomManager.spectateTargetId);
     }
+  },
+  onRejoinNewGame: async () => {
+    const isOffline = !!roomManager.room?.isOffline;
+    const mode = roomManager.room?.state?.gameMode || 'win';
+    const savedName = localStorage.getItem('tt_player_name') || 'CyberThief';
+    if (isOffline) {
+      roomManager.startOfflineMatch(savedName, mode);
+    } else {
+      await roomManager.leaveRoom();
+    }
   }
 });
 
@@ -95,10 +128,18 @@ function showScreen(name) {
   hudScreen.hide();
   resultScreen.hide();
 
-  if (name === 'menu') menuScreen.show();
-  else if (name === 'lobby') lobbyScreen.show();
-  else if (name === 'hud') hudScreen.show();
-  else if (name === 'result') resultScreen.show();
+  if (name === 'menu') {
+    menuScreen.show();
+    soundManager.setBgTrack('menu');
+  } else if (name === 'lobby') {
+    lobbyScreen.show();
+    soundManager.setBgTrack('menu');
+  } else if (name === 'hud') {
+    hudScreen.show();
+  } else if (name === 'result') {
+    resultScreen.show();
+    soundManager.setBgTrack('menu');
+  }
 }
 
 function switchToLobby() {
@@ -122,6 +163,10 @@ roomManager.on('stateChange', state => {
     }
     lobbyScreen.render(state, myId);
   } else if (state.phase === 'countdown' || state.phase === 'playing') {
+    if (lastPhase !== 'countdown' && lastPhase !== 'playing') {
+      statsManager.startMatch();
+    }
+    soundManager.setBgTrack(state.phase === 'playing' ? 'game' : 'none');
     if (activeScreen !== 'hud') {
       showScreen('hud');
       startPhaserScene('GameScene');
@@ -161,8 +206,26 @@ roomManager.on('chatMessage', msg => {
 
 roomManager.on('powerUpPickup', msg => {
   if (msg && msg.sessionId === roomManager.room?.sessionId) {
+    statsManager.recordPowerUp();
     hudScreen.showPowerUpToast(msg.kind);
   }
+});
+
+roomManager.on('playerEliminated', msg => {
+  const myId = roomManager.room?.sessionId;
+  if (msg && myId && msg.winnerSessionId === myId) {
+    statsManager.recordKill();
+  }
+});
+
+roomManager.on('matchEnd', msg => {
+  const myId = roomManager.room?.sessionId;
+  const me = myId ? roomManager.room?.state?.players?.get(myId) : null;
+  statsManager.recordMatchEnd({
+    won: !!myId && msg?.winnerSessionId === myId,
+    isDraw: !!msg?.isDraw,
+    territoryPct: me ? me.territoryPct : 0
+  });
 });
 
 roomManager.on('left', ({ consented }) => {
@@ -181,11 +244,29 @@ setInterval(() => {
   }
 }, 100);
 
-// Battery optimization: sleep Phaser render loop when phone screen locks or tab is backgrounded
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    game.loop?.sleep();
-  } else {
-    game.loop?.wake();
+// Battery optimization: sleep Phaser, suspend AudioContext, and pause offline match when tab/app is hidden or locked
+function handleAppHide() {
+  game.loop?.sleep();
+  soundManager.suspendForBackground();
+  if (roomManager.room?.isOffline) {
+    roomManager.room.pause();
   }
+}
+
+function handleAppShow() {
+  if (document.hidden) return;
+  game.loop?.wake();
+  soundManager.resumeFromBackground();
+  if (roomManager.room?.isOffline) {
+    roomManager.room.resume();
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) handleAppHide();
+  else handleAppShow();
 });
+window.addEventListener('pagehide', handleAppHide);
+window.addEventListener('blur', handleAppHide);
+window.addEventListener('pageshow', handleAppShow);
+window.addEventListener('focus', handleAppShow);
