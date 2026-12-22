@@ -1,4 +1,5 @@
 import { Client, Room, ServerError } from '@colyseus/core';
+import { pickRandomArenaShape } from '../game/ArenaShape';
 import { CollisionSystem } from '../game/CollisionSystem';
 import { MovementSystem } from '../game/MovementSystem';
 import { POWERUP_DURATIONS_MS, PowerUpSystem } from '../game/PowerUpSystem';
@@ -11,9 +12,13 @@ import { InputRateLimiter, normalizeInputVector, sanitizeName } from '../utils/V
 
 const MATCH_DURATION_SEC = 180;
 const TICK_MS = 50; // 20 Hz authoritative simulation
-const MAX_PLAYERS = 5;
+const MAX_PLAYERS = 6;
 const MIN_PLAYERS_TO_START = 2;
-const PLAYER_COLORS = ['#00d4ff', '#a855f7', '#22c55e', '#f59e0b', '#f43f5e'];
+const PLAYER_COLORS = ['#00d4ff', '#a855f7', '#22c55e', '#f59e0b', '#f43f5e', '#38bdf8'];
+const TEAM_COLORS: Record<number, string[]> = {
+  1: ['#00d4ff'],
+  2: ['#f43f5e']
+};
 
 export class TerritoryRoom extends Room<GameState> {
   private static activeCodes = new Set<string>();
@@ -65,8 +70,15 @@ export class TerritoryRoom extends Room<GameState> {
     this.onMessage('setGameMode', (client, payload: { mode?: unknown } = {}) => {
       if (client.sessionId !== this.state.hostSessionId) return;
       if (this.state.phase !== 'lobby') return;
-      if (payload.mode === 'win' || payload.mode === 'endless') {
+      if (
+        payload.mode === 'win' ||
+        payload.mode === 'endless' ||
+        payload.mode === 'fun' ||
+        payload.mode === 'team' ||
+        payload.mode === 'fog'
+      ) {
         this.state.gameMode = payload.mode;
+        this.assignTeamsAndColors();
         this.syncRoomMetadata();
       }
     });
@@ -217,6 +229,7 @@ export class TerritoryRoom extends Room<GameState> {
     if (!this.state.hostSessionId) {
       this.state.hostSessionId = client.sessionId;
     }
+    this.assignTeamsAndColors();
     this.syncRoomMetadata();
 
     if (this.state.phase === 'lobby') {
@@ -314,8 +327,15 @@ export class TerritoryRoom extends Room<GameState> {
   }
 
   private beginMatchCountdown(): void {
+    const { shape, params } = pickRandomArenaShape();
+    this.state.arenaShape = shape;
+    this.state.arenaParams = params;
+    this.territory.setArenaShape(shape, params);
+    this.movement.setArenaShape(shape, params);
+
     const activeIndices: number[] = [];
     this.state.players.forEach(p => activeIndices.push(p.playerIndex));
+    this.assignTeamsAndColors();
     this.territory.reset(activeIndices);
     this.scores.reset();
     this.state.powerUps.clear();
@@ -325,8 +345,9 @@ export class TerritoryRoom extends Room<GameState> {
     this.state.winnerName = '';
     this.state.winnerColor = '';
     this.state.winnerReason = '';
+    this.state.winningTeam = 0;
     this.state.isDraw = false;
-    this.state.timeLeft = this.state.gameMode === 'win' ? MATCH_DURATION_SEC : 0;
+    this.state.timeLeft = this.state.gameMode === 'endless' ? 0 : MATCH_DURATION_SEC;
     this.state.matchDuration = 0;
     this.state.countdown = 3;
     this.countdownAccum = 0;
@@ -348,6 +369,11 @@ export class TerritoryRoom extends Room<GameState> {
       p.shieldUntil = 0;
       p.doubleUntil = 0;
       p.radarUntil = 0;
+      p.zoomOutUntil = 0;
+      p.freezeUntil = 0;
+      p.magnetUntil = 0;
+      p.ghostUntil = 0;
+      p.iceFreezeUntil = 0;
       p.hasTeleport = false;
       p.teleportCooldownUntil = 0;
       const start = this.territory.getStartPosition(p.playerIndex);
@@ -395,7 +421,7 @@ export class TerritoryRoom extends Room<GameState> {
       return;
     }
 
-    if (this.state.gameMode === 'win') {
+    if (this.state.gameMode !== 'endless') {
       this.state.timeLeft = Math.max(0, this.state.timeLeft - dt);
     }
     this.state.matchDuration += dt;
@@ -403,21 +429,32 @@ export class TerritoryRoom extends Room<GameState> {
     const playerList: PlayerState[] = [];
     this.state.players.forEach(p => playerList.push(p));
 
-    // Endless Mode: respawn eliminated players after 3-second countdown
-    if (this.state.gameMode === 'endless') {
+    // Endless, Fun & Team Modes: respawn eliminated players after 3s if empty space exists; otherwise knock them out
+    if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
       const aliveNow = this.getAlivePlayers();
       for (const pl of playerList) {
         if (!pl.alive && pl.connected && pl.respawnAt > 0 && now >= pl.respawnAt) {
           pl.respawnAt = 0;
+          this.territory.clearPlayerTrail(pl);
+          const spawn = this.territory.spawnAtEmptyArea(pl.playerIndex, aliveNow);
+          if (!spawn.canSpawn) {
+            // No empty space left in arena — permanently eliminate this player
+            pl.alive = false;
+            continue;
+          }
           pl.alive = true;
           pl.speedUntil = 0;
           pl.shieldUntil = 0;
           pl.doubleUntil = 0;
           pl.radarUntil = 0;
+          pl.zoomOutUntil = 0;
+          pl.freezeUntil = 0;
+          pl.magnetUntil = 0;
+          pl.ghostUntil = 0;
+          pl.iceFreezeUntil = 0;
           pl.hasTeleport = false;
-          this.territory.clearPlayerTrail(pl);
-          const spawn = this.territory.spawnAtEmptyArea(pl.playerIndex, aliveNow);
           this.movement.initPlayer(pl, spawn.x, spawn.y, spawn.angle);
+          aliveNow.push(pl);
           this.state.territoryVersion++;
           this.scores.updateScores(this.state, this.territory);
           this.broadcast('territoryDelta', {
@@ -434,6 +471,25 @@ export class TerritoryRoom extends Room<GameState> {
             color: pl.color
           });
         }
+      }
+
+      const survivors = this.getAlivePlayers();
+      const pendingRespawns = playerList.some(p => !p.alive && p.connected && p.respawnAt > 0);
+      if (this.state.gameMode === 'team') {
+        const activeTeams = new Set(
+          playerList.filter(p => p.alive || (p.connected && p.respawnAt > 0)).map(p => p.team)
+        );
+        if (activeTeams.size === 1) {
+          const winTeam = Array.from(activeTeams)[0] || 1;
+          this.scores.updateScores(this.state, this.territory);
+          this.finishTeamMatch(winTeam, `Team ${winTeam === 1 ? 'Alpha 🔵' : 'Bravo 🔴'} eliminated all rivals!`);
+          return;
+        }
+      } else if (survivors.length === 1 && !pendingRespawns) {
+        const winner = survivors[0]!;
+        this.scores.updateScores(this.state, this.territory);
+        this.finishMatch(winner.sessionId, `${winner.name} dominated the arena — no empty space left for rivals!`, false);
+        return;
       }
     }
 
@@ -513,7 +569,7 @@ export class TerritoryRoom extends Room<GameState> {
           opp.alive = false;
           this.territory.clearPlayerTrail(opp);
           if (lastCapturer && lastCapturer !== opp) lastCapturer.kills += 1;
-          if (this.state.gameMode === 'endless') {
+          if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
             opp.respawnAt = now + 3000;
           }
           this.broadcast('playerEliminated', {
@@ -525,7 +581,7 @@ export class TerritoryRoom extends Room<GameState> {
           });
         }
       }
-      if (this.state.gameMode === 'win') {
+      if (this.state.gameMode === 'win' || this.state.gameMode === 'fog') {
         const survivors = this.getAlivePlayers();
         if (survivors.length === 1) {
           const winner = survivors[0]!;
@@ -565,20 +621,75 @@ export class TerritoryRoom extends Room<GameState> {
         const winner = this.state.players.get(collision.winnerSessionId);
         if (loser) {
           loser.alive = false;
-          this.territory.clearPlayerTrail(loser);
-          if (this.state.gameMode === 'endless') {
+          if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
             loser.respawnAt = now + 3000;
           }
-          const cleared = this.territory.clearPlayerTerritory(loser.playerIndex);
-          if (cleared.length > 0) {
-            this.state.territoryVersion++;
-            this.broadcast('territoryDelta', {
-              ownerIndex: 0,
-              cells: [],
-              clearedCells: cleared,
-              version: this.state.territoryVersion,
-              doubleActive: false
-            });
+          if (this.state.gameMode === 'fun' && winner && winner !== loser) {
+            const transferred = this.territory.transferPlayerTerritory(
+              loser.playerIndex,
+              winner.playerIndex,
+              loser,
+              winner.x,
+              winner.y
+            );
+            this.territory.clearPlayerTrail(loser);
+            if (transferred.length > 0) {
+              this.state.territoryVersion++;
+              this.scores.addCaptureBonus(winner, transferred.length, now);
+              this.broadcast('territoryDelta', {
+                ownerIndex: winner.playerIndex,
+                cells: transferred,
+                clearedCells: [],
+                version: this.state.territoryVersion,
+                doubleActive: winner.doubleUntil > now
+              });
+            }
+          } else if (this.state.gameMode === 'team') {
+            this.territory.clearPlayerTrail(loser);
+            const aliveTeammate = playerList.find(
+              p => p.alive && p.team === loser.team && p.sessionId !== loser.sessionId
+            );
+            if (aliveTeammate) {
+              const transferred = this.territory.transferPlayerTerritory(
+                loser.playerIndex,
+                aliveTeammate.playerIndex
+              );
+              if (transferred.length > 0) {
+                this.state.territoryVersion++;
+                this.broadcast('territoryDelta', {
+                  ownerIndex: aliveTeammate.playerIndex,
+                  cells: transferred,
+                  clearedCells: [],
+                  version: this.state.territoryVersion,
+                  doubleActive: false
+                });
+              }
+            } else {
+              const cleared = this.territory.clearPlayerTerritory(loser.playerIndex);
+              if (cleared.length > 0) {
+                this.state.territoryVersion++;
+                this.broadcast('territoryDelta', {
+                  ownerIndex: 0,
+                  cells: [],
+                  clearedCells: cleared,
+                  version: this.state.territoryVersion,
+                  doubleActive: false
+                });
+              }
+            }
+          } else {
+            this.territory.clearPlayerTrail(loser);
+            const cleared = this.territory.clearPlayerTerritory(loser.playerIndex);
+            if (cleared.length > 0) {
+              this.state.territoryVersion++;
+              this.broadcast('territoryDelta', {
+                ownerIndex: 0,
+                cells: [],
+                clearedCells: cleared,
+                version: this.state.territoryVersion,
+                doubleActive: false
+              });
+            }
           }
         }
         if (winner) winner.kills += 1;
@@ -594,7 +705,7 @@ export class TerritoryRoom extends Room<GameState> {
           color: loser ? loser.color : '#ffffff'
         });
 
-        if (this.state.gameMode === 'win') {
+        if (this.state.gameMode === 'win' || this.state.gameMode === 'fog') {
           const survivors = this.getAlivePlayers();
           if (survivors.length === 1) {
             this.pendingFinish = {
@@ -618,7 +729,14 @@ export class TerritoryRoom extends Room<GameState> {
         x: puEvent.x,
         y: puEvent.y
       });
-      if (puEvent.kind === 'AREA_BLAST' && typeof puEvent.x === 'number' && typeof puEvent.y === 'number') {
+      if (puEvent.kind === 'FREEZE') {
+        this.broadcast('freezeFx', {
+          sessionId: puEvent.pickedUpBy.sessionId,
+          team: puEvent.pickedUpBy.team,
+          x: puEvent.x,
+          y: puEvent.y
+        });
+      } else if (puEvent.kind === 'AREA_BLAST' && typeof puEvent.x === 'number' && typeof puEvent.y === 'number') {
         const bx = puEvent.pickedUpBy.x;
         const by = puEvent.pickedUpBy.y;
         this.pendingBlasts.push({
@@ -644,9 +762,27 @@ export class TerritoryRoom extends Room<GameState> {
       }
     }
 
-    // 5. Match timer expiration (Win Mode only)
-    if (this.state.gameMode === 'win' && this.state.timeLeft <= 0) {
+    // 5. Timer expiration (all timed modes except Endless)
+    if (this.state.gameMode !== 'endless' && this.state.timeLeft <= 0) {
       this.scores.updateScores(this.state, this.territory);
+      if (this.state.gameMode === 'team') {
+        let t1 = 0;
+        let t2 = 0;
+        playerList.forEach(p => {
+          if (p.team === 1) t1 += p.territoryPct;
+          else if (p.team === 2) t2 += p.territoryPct;
+        });
+        if (Math.abs(t1 - t2) < 0.01) {
+          this.finishMatch('', `Time's up! Alpha (${t1.toFixed(1)}%) tied Bravo (${t2.toFixed(1)}%)!`, true);
+        } else {
+          const winTeam = t1 > t2 ? 1 : 2;
+          this.finishTeamMatch(
+            winTeam,
+            `Time's up! Team ${winTeam === 1 ? 'Alpha 🔵' : 'Bravo 🔴'} dominated (${Math.max(t1, t2).toFixed(1)}%)!`
+          );
+        }
+        return;
+      }
       const candidates = this.getAlivePlayers();
       const pool = candidates.length > 0 ? candidates : playerList;
       pool.sort((a, b) => b.territoryPct - a.territoryPct);
@@ -658,6 +794,56 @@ export class TerritoryRoom extends Room<GameState> {
         this.finishMatch(top.sessionId, `Time's up! ${top.name} controlled the most territory!`, false);
       }
     }
+  }
+
+  private assignTeamsAndColors(): void {
+    const isTeam = this.state.gameMode === 'team';
+    let idx = 0;
+    const teamCounts: Record<number, number> = { 1: 0, 2: 0 };
+    this.state.players.forEach(p => {
+      if (isTeam) {
+        const t = idx % 2 === 0 ? 1 : 2;
+        p.team = t;
+        const cIdx = teamCounts[t] || 0;
+        teamCounts[t] = cIdx + 1;
+        const palette = TEAM_COLORS[t] || PLAYER_COLORS;
+        p.color = palette[cIdx % palette.length] || '#00d4ff';
+      } else {
+        p.team = 0;
+        p.color = PLAYER_COLORS[(p.playerIndex - 1) % PLAYER_COLORS.length] || '#00d4ff';
+      }
+      idx++;
+    });
+  }
+
+  private finishTeamMatch(winTeam: number, reason: string): void {
+    this.state.winningTeam = winTeam;
+    let bestPlayer: PlayerState | undefined;
+    this.state.players.forEach(p => {
+      if (p.team === winTeam && (!bestPlayer || p.territoryPct > bestPlayer.territoryPct)) {
+        bestPlayer = p;
+      }
+    });
+    const teamLabel = winTeam === 1 ? 'TEAM ALPHA 🔵' : 'TEAM BRAVO 🔴';
+    this.state.phase = 'ended';
+    this.syncRoomMetadata();
+    this.state.isDraw = false;
+    this.state.winnerSessionId = bestPlayer ? bestPlayer.sessionId : '';
+    this.state.winnerName = teamLabel;
+    this.state.winnerColor = winTeam === 1 ? '#00d4ff' : '#f43f5e';
+    this.state.winnerReason = reason;
+    this.state.players.forEach(p => {
+      p.ready = false;
+    });
+    this.broadcast('matchEnd', {
+      isDraw: false,
+      winningTeam: winTeam,
+      winnerSessionId: this.state.winnerSessionId,
+      winnerName: teamLabel,
+      winnerColor: this.state.winnerColor,
+      reason,
+      duration: Math.round(this.state.matchDuration)
+    });
   }
 
   private finishMatch(winnerSessionId: string, reason: string, isDraw: boolean): void {

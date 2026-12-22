@@ -111,6 +111,10 @@ export class RoomManager {
       this.emit('areaBlastFx', msg);
     });
 
+    room.onMessage('freezeFx', msg => {
+      this.emit('freezeFx', msg);
+    });
+
     room.onMessage('playerEliminated', msg => {
       this.emit('playerEliminated', msg);
     });

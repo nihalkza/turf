@@ -70,7 +70,7 @@ test('TERRITORY THIEF 1v1 full multiplayer lifecycle', async () => {
     assert.equal(openRes.status, 200);
     const openData = await openRes.json();
     const listed = openData.rooms.find(r => r.roomCode === code);
-    assert.ok(listed && listed.hostName === 'Alpha' && listed.players === 1 && listed.maxPlayers === 5);
+    assert.ok(listed && listed.hostName === 'Alpha' && listed.players === 1 && listed.maxPlayers === 6);
 
     // 3. Up to 5 players can join via room code; 6th player is rejected
     const lookupRes = await fetch(`${HTTP_URL}/api/rooms/${code}`);
@@ -89,23 +89,23 @@ test('TERRITORY THIEF 1v1 full multiplayer lifecycle', async () => {
     await sleep(150);
     assert.ok(chatReceived && chatReceived.text === 'Ready up! ⚡' && chatReceived.name === 'Alpha');
 
-    // Join players 3, 4, 5
+    // Join players 3, 4, 5, 6
     const extraRooms = [];
-    for (const n of ['Charlie', 'Delta', 'Echo']) {
+    for (const n of ['Charlie', 'Delta', 'Echo', 'Foxtrot']) {
       const c = new Colyseus.Client(WS_URL);
       const r = await c.joinById(lookupData.roomId, { create: false, roomCode: code, name: n });
       r.onMessage('territorySync', () => {});
       extraRooms.push(r);
     }
     await sleep(200);
-    assert.equal(room1.state.players.size, 5);
+    assert.equal(room1.state.players.size, 6);
 
-    // 6th player must be rejected (HTTP 409 + Colyseus maxClients/onAuth)
+    // 7th player must be rejected (HTTP 409 + Colyseus maxClients/onAuth)
     const fullLookup = await fetch(`${HTTP_URL}/api/rooms/${code}`);
     assert.equal(fullLookup.status, 409);
-    const client6 = new Colyseus.Client(WS_URL);
+    const client7 = new Colyseus.Client(WS_URL);
     await assert.rejects(async () => {
-      await client6.joinById(lookupData.roomId, { create: false, roomCode: code, name: 'Foxtrot' });
+      await client7.joinById(lookupData.roomId, { create: false, roomCode: code, name: 'Golf' });
     });
 
     // Leave extra 3 players so 2 remain, then host switches mode and starts anytime

@@ -3,7 +3,18 @@ import { PlayerState } from '../schemas/PlayerState';
 import { CELL_SIZE, GRID_SIZE } from './MovementSystem';
 import { TerritorySystem } from './TerritorySystem';
 
-const POWERUP_TYPES: PowerUpType[] = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR', 'ZOOM_OUT', 'AREA_BLAST'];
+const POWERUP_TYPES: PowerUpType[] = [
+  'SPEED',
+  'SHIELD',
+  'TELEPORT',
+  'DOUBLE_CAPTURE',
+  'RADAR',
+  'ZOOM_OUT',
+  'AREA_BLAST',
+  'MAGNET',
+  'GHOST',
+  'FREEZE'
+];
 const MAX_ACTIVE_POWERUPS = 5;
 const SPAWN_INTERVAL_MS = 7500;
 const AREA_BLAST_INTERVAL_MS = 10000;
@@ -14,6 +25,9 @@ export const POWERUP_DURATIONS_MS = {
   DOUBLE_CAPTURE: 8000,
   RADAR: 6000,
   ZOOM_OUT: 8000,
+  MAGNET: 8000,
+  GHOST: 5000,
+  ICE_FREEZE: 3000,
   AREA_BLAST_FREEZE: 1020,
   TELEPORT_COOLDOWN: 10000
 };
@@ -30,6 +44,28 @@ export class PowerUpSystem {
   }
 
   update(state: GameState, territory: TerritorySystem, now: number): { pickedUpBy?: PlayerState; kind?: PowerUpType; x?: number; y?: number } {
+    // 0. Magnet pulls nearby power-ups toward magnetized players
+    for (let i = 0; i < state.powerUps.length; i++) {
+      const pu = state.powerUps[i];
+      if (!pu) continue;
+      let nearest: PlayerState | null = null;
+      let nearestDist = CELL_SIZE * 5.5;
+      state.players.forEach(p => {
+        if (!p.alive || p.magnetUntil <= now) return;
+        const d = Math.hypot(p.x - pu.x, p.y - pu.y);
+        if (d < nearestDist && d > 1) {
+          nearestDist = d;
+          nearest = p;
+        }
+      });
+      if (nearest) {
+        const np = nearest as PlayerState;
+        const pull = Math.min(nearestDist, 14);
+        pu.x += ((np.x - pu.x) / nearestDist) * pull;
+        pu.y += ((np.y - pu.y) / nearestDist) * pull;
+      }
+    }
+
     // 1. Check pickups
     for (let i = state.powerUps.length - 1; i >= 0; i--) {
       const pu = state.powerUps[i];
@@ -45,7 +81,7 @@ export class PowerUpSystem {
         const kind = pu.kind;
         const px = pu.x;
         const py = pu.y;
-        this.applyPowerUp(pickedBy, kind, now);
+        this.applyPowerUp(state, pickedBy, kind, now);
         state.powerUps.splice(i, 1);
         return { pickedUpBy: pickedBy, kind, x: px, y: py };
       }
@@ -69,7 +105,7 @@ export class PowerUpSystem {
     return {};
   }
 
-  private applyPowerUp(player: PlayerState, kind: PowerUpType, now: number): void {
+  private applyPowerUp(state: GameState, player: PlayerState, kind: PowerUpType, now: number): void {
     switch (kind) {
       case 'SPEED':
         player.speedUntil = now + POWERUP_DURATIONS_MS.SPEED;
@@ -89,6 +125,19 @@ export class PowerUpSystem {
       case 'AREA_BLAST':
         player.freezeUntil = now + POWERUP_DURATIONS_MS.AREA_BLAST_FREEZE;
         break;
+      case 'MAGNET':
+        player.magnetUntil = now + POWERUP_DURATIONS_MS.MAGNET;
+        break;
+      case 'GHOST':
+        player.ghostUntil = now + POWERUP_DURATIONS_MS.GHOST;
+        break;
+      case 'FREEZE':
+        state.players.forEach(opp => {
+          if (!opp.alive || opp.sessionId === player.sessionId) return;
+          if (player.team > 0 && opp.team === player.team) return;
+          opp.iceFreezeUntil = now + POWERUP_DURATIONS_MS.ICE_FREEZE;
+        });
+        break;
       case 'TELEPORT':
         player.hasTeleport = true;
         break;
@@ -96,11 +145,10 @@ export class PowerUpSystem {
   }
 
   private spawnOne(state: GameState, territory: TerritorySystem, forcedKind?: PowerUpType): void {
-    for (let attempt = 0; attempt < 25; attempt++) {
-      const angle = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
-      const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);
-      const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(angle) * r);
+    for (let attempt = 0; attempt < 35; attempt++) {
+      const gx = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+      const gy = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+      if (!territory.validMask[gy * GRID_SIZE + gx]) continue;
       const x = gx * CELL_SIZE + CELL_SIZE * 0.5;
       const y = gy * CELL_SIZE + CELL_SIZE * 0.5;
 

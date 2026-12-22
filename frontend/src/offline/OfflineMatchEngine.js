@@ -1,3 +1,10 @@
+import {
+  getArenaRadiusAtAngle,
+  isGridCellInArena,
+  parseArenaParams,
+  pickRandomArenaShape
+} from '../game/ArenaShape.js';
+
 const GRID_SIZE = 100;
 const CELL_SIZE = 20;
 const ARENA_PIXELS = GRID_SIZE * CELL_SIZE;
@@ -7,7 +14,12 @@ const SPEED_BOOST_MULT = 1.45;
 const BOUNDARY_SPEED_MULT = 1.24;
 const TURN_SPEED = 11.5;
 
-const PLAYER_COLORS = ['#00d4ff', '#a855f7', '#22c55e', '#f59e0b', '#f43f5e'];
+const PLAYER_COLORS = ['#00d4ff', '#a855f7', '#22c55e', '#f59e0b', '#f43f5e', '#38bdf8'];
+const TEAM_COLORS = {
+  1: ['#00d4ff'],
+  2: ['#f43f5e']
+};
+const BOT_PERSONALITIES = ['hunter', 'thief', 'builder', 'hunter'];
 
 const INDIAN_BOT_NAMES = [
   'Aarav Sharma',
@@ -24,7 +36,18 @@ const INDIAN_BOT_NAMES = [
   'Siddharth Rao'
 ];
 
-const POWERUP_TYPES = ['SPEED', 'SHIELD', 'TELEPORT', 'DOUBLE_CAPTURE', 'RADAR', 'ZOOM_OUT', 'AREA_BLAST'];
+const POWERUP_TYPES = [
+  'SPEED',
+  'SHIELD',
+  'TELEPORT',
+  'DOUBLE_CAPTURE',
+  'RADAR',
+  'ZOOM_OUT',
+  'AREA_BLAST',
+  'MAGNET',
+  'GHOST',
+  'FREEZE'
+];
 
 const SPAWN_CENTERS = [
   { gx: 22, gy: 50, angle: 0 },
@@ -62,7 +85,8 @@ export class OfflineMatchEngine {
     this.sessionId = 'local_player';
     this.reconnectionToken = null;
     this.playerName = (playerName || 'CyberThief').trim().slice(0, 16) || 'CyberThief';
-    this.gameMode = gameMode === 'endless' ? 'endless' : 'win';
+    const validModes = ['win', 'endless', 'fun', 'team', 'fog'];
+    this.gameMode = validModes.includes(gameMode) ? gameMode : 'win';
 
     this.stateListeners = [];
     this.messageListeners = new Map();
@@ -71,16 +95,9 @@ export class OfflineMatchEngine {
     this.grid = new Uint8Array(TOTAL_CELLS);
     this.validMask = new Uint8Array(TOTAL_CELLS);
     this.validCellCount = 0;
-    const center = GRID_SIZE * 0.5 - 0.5;
-    const maxR = GRID_SIZE * 0.5 - 1.5;
-    for (let gy = 0; gy < GRID_SIZE; gy++) {
-      for (let gx = 0; gx < GRID_SIZE; gx++) {
-        if (Math.hypot(gx - center, gy - center) <= maxR) {
-          this.validMask[gy * GRID_SIZE + gx] = 1;
-          this.validCellCount++;
-        }
-      }
-    }
+    this.arenaShape = 'circle';
+    this.arenaParams = parseArenaParams('circle');
+    this.rebuildArenaMask('circle', '');
 
     this.trailCells = new Map();
     this.targetAngles = new Map();
@@ -114,9 +131,28 @@ export class OfflineMatchEngine {
       gridHeight: GRID_SIZE,
       cellSize: CELL_SIZE,
       territoryVersion: 1,
+      arenaShape: 'circle',
+      arenaParams: '',
+      winningTeam: 0,
       players: new Map(),
       powerUps: []
     };
+  }
+
+  rebuildArenaMask(shape, paramsJson) {
+    this.arenaShape = shape || 'circle';
+    this.arenaParams = parseArenaParams(this.arenaShape, paramsJson);
+    this.validMask.fill(0);
+    let valid = 0;
+    for (let gy = 0; gy < GRID_SIZE; gy++) {
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        if (isGridCellInArena(gx, gy, GRID_SIZE, this.arenaShape, this.arenaParams)) {
+          this.validMask[gy * GRID_SIZE + gx] = 1;
+          valid++;
+        }
+      }
+    }
+    this.validCellCount = valid;
   }
 
   onStateChange(fn) {
@@ -203,12 +239,21 @@ export class OfflineMatchEngine {
       if (p.radarUntil > 0) p.radarUntil += delta;
       if (p.zoomOutUntil > 0) p.zoomOutUntil += delta;
       if (p.freezeUntil > 0) p.freezeUntil += delta;
+      if (p.magnetUntil > 0) p.magnetUntil += delta;
+      if (p.ghostUntil > 0) p.ghostUntil += delta;
+      if (p.iceFreezeUntil > 0) p.iceFreezeUntil += delta;
       if (p.teleportCooldownUntil > 0) p.teleportCooldownUntil += delta;
       if (p.respawnAt > 0) p.respawnAt += delta;
     });
   }
 
   resetMatch() {
+    const { shape, params } = pickRandomArenaShape();
+    this.state.arenaShape = shape;
+    this.state.arenaParams = params;
+    this.state.winningTeam = 0;
+    this.rebuildArenaMask(shape, params);
+
     this.grid.fill(0);
     this.trailCells.clear();
     this.targetAngles.clear();
@@ -226,7 +271,7 @@ export class OfflineMatchEngine {
 
     this.state.phase = 'countdown';
     this.state.countdown = 3;
-    this.state.timeLeft = this.gameMode === 'win' ? 180 : 0;
+    this.state.timeLeft = this.gameMode === 'endless' ? 0 : 180;
     this.state.matchDuration = 0;
     this.state.winnerSessionId = '';
     this.state.winnerName = '';
@@ -236,7 +281,7 @@ export class OfflineMatchEngine {
     this.state.powerUps = [];
     this.state.players.clear();
 
-    // Pick 4 random Indian names that don't collide with playerName
+    // Pick random Indian names that don't collide with playerName
     const pool = INDIAN_BOT_NAMES.filter(n => n.toLowerCase() !== this.playerName.toLowerCase());
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -246,28 +291,51 @@ export class OfflineMatchEngine {
     const roster =
       this.gameMode === 'endless'
         ? [
-            { sid: this.sessionId, name: this.playerName, isBot: false },
-            { sid: 'bot_1', name: pool[0], isBot: true }
+            { sid: this.sessionId, name: this.playerName, isBot: false, team: 0 },
+            { sid: 'bot_1', name: pool[0], isBot: true, team: 0 }
+          ]
+        : this.gameMode === 'team'
+        ? [
+            { sid: this.sessionId, name: this.playerName, isBot: false, team: 1 },
+            { sid: 'bot_1', name: pool[0], isBot: true, team: 1 },
+            { sid: 'bot_2', name: pool[1], isBot: true, team: 1 },
+            { sid: 'bot_3', name: pool[2], isBot: true, team: 2 },
+            { sid: 'bot_4', name: pool[3], isBot: true, team: 2 },
+            { sid: 'bot_5', name: pool[4], isBot: true, team: 2 }
           ]
         : [
-            { sid: this.sessionId, name: this.playerName, isBot: false },
-            { sid: 'bot_1', name: pool[0], isBot: true },
-            { sid: 'bot_2', name: pool[1], isBot: true },
-            { sid: 'bot_3', name: pool[2], isBot: true },
-            { sid: 'bot_4', name: pool[3], isBot: true }
+            { sid: this.sessionId, name: this.playerName, isBot: false, team: 0 },
+            { sid: 'bot_1', name: pool[0], isBot: true, team: 0 },
+            { sid: 'bot_2', name: pool[1], isBot: true, team: 0 },
+            { sid: 'bot_3', name: pool[2], isBot: true, team: 0 },
+            { sid: 'bot_4', name: pool[3], isBot: true, team: 0 }
           ];
 
+    const placed = [];
+    const teamColorIdx = { 1: 0, 2: 0 };
+    let botCount = 0;
     roster.forEach((entry, idx) => {
       const pIdx = idx + 1;
-      const sp = SPAWN_CENTERS[idx % SPAWN_CENTERS.length];
+      const randSpawn = this.findRandomEmptyStart(placed);
+      const sp = randSpawn || SPAWN_CENTERS[idx % SPAWN_CENTERS.length];
+      placed.push({ gx: sp.gx, gy: sp.gy });
       const wx = sp.gx * CELL_SIZE + CELL_SIZE * 0.5;
       const wy = sp.gy * CELL_SIZE + CELL_SIZE * 0.5;
+
+      let pColor = PLAYER_COLORS[idx % PLAYER_COLORS.length];
+      if (entry.team > 0) {
+        const tc = TEAM_COLORS[entry.team];
+        const ci = teamColorIdx[entry.team] || 0;
+        teamColorIdx[entry.team] = ci + 1;
+        pColor = tc[ci % tc.length];
+      }
 
       const player = {
         sessionId: entry.sid,
         playerIndex: pIdx,
+        team: entry.team,
         name: entry.name,
-        color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+        color: pColor,
         isBot: entry.isBot,
         x: wx,
         y: wy,
@@ -287,6 +355,9 @@ export class OfflineMatchEngine {
         radarUntil: 0,
         zoomOutUntil: 0,
         freezeUntil: 0,
+        magnetUntil: 0,
+        ghostUntil: 0,
+        iceFreezeUntil: 0,
         hasTeleport: false,
         teleportCooldownUntil: 0,
         respawnAt: 0
@@ -298,8 +369,11 @@ export class OfflineMatchEngine {
       this.prevPositions.set(entry.sid, { x: wx, y: wy });
 
       if (entry.isBot) {
+        const personality = BOT_PERSONALITIES[botCount % BOT_PERSONALITIES.length];
+        botCount++;
         this.botBrains.set(entry.sid, {
-          level: this.gameMode === 'endless' ? 8 : 6,
+          level: this.gameMode === 'endless' ? 8 : 7,
+          personality,
           nextThinkAt: 0,
           mode: 'expand',
           turnAt: now + 900 + Math.random() * 900,
@@ -379,26 +453,42 @@ export class OfflineMatchEngine {
     }
 
     this.state.matchDuration += dt;
-    if (this.state.gameMode === 'win') {
+    if (this.state.gameMode !== 'endless') {
       this.state.timeLeft = Math.max(0, this.state.timeLeft - dt);
     }
 
     const playerList = Array.from(this.state.players.values());
 
-    // Endless respawn check
-    if (this.state.gameMode === 'endless') {
+    // Endless, Fun & Team respawn check: require empty space; otherwise permanently eliminate
+    if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
+      const aliveNow = playerList.filter(p => p.alive);
       for (const pl of playerList) {
         if (!pl.alive && pl.respawnAt > 0 && now >= pl.respawnAt) {
-          const sp = this.spawnAtEmptyArea(pl.playerIndex, playerList);
+          pl.respawnAt = 0;
+          this.trailCells.delete(pl.sessionId);
+          pl.trail = [];
+          const sp = this.spawnAtEmptyArea(pl.playerIndex, aliveNow);
+          if (!sp.canSpawn) {
+            pl.alive = false;
+            continue;
+          }
           pl.x = sp.x;
           pl.y = sp.y;
           pl.angle = sp.angle;
           pl.dirX = Math.cos(sp.angle);
           pl.dirY = Math.sin(sp.angle);
+          pl.speedUntil = 0;
+          pl.shieldUntil = 0;
+          pl.doubleUntil = 0;
+          pl.radarUntil = 0;
+          pl.zoomOutUntil = 0;
+          pl.freezeUntil = 0;
+          pl.magnetUntil = 0;
+          pl.ghostUntil = 0;
+          pl.iceFreezeUntil = 0;
+          pl.hasTeleport = false;
           pl.alive = true;
-          pl.respawnAt = 0;
-          pl.trail = [];
-          this.trailCells.delete(pl.sessionId);
+          aliveNow.push(pl);
           this.targetAngles.set(pl.sessionId, sp.angle);
           this.prevPositions.set(pl.sessionId, { x: sp.x, y: sp.y });
           this.state.territoryVersion++;
@@ -412,6 +502,25 @@ export class OfflineMatchEngine {
           });
           this.emitMsg('playerRespawned', { sessionId: pl.sessionId, x: sp.x, y: sp.y, color: pl.color });
         }
+      }
+
+      const survivors = playerList.filter(p => p.alive);
+      const pendingRespawns = playerList.some(p => !p.alive && p.respawnAt > 0);
+      if (this.state.gameMode === 'team') {
+        const activeTeams = new Set(
+          playerList.filter(p => p.alive || p.respawnAt > 0).map(p => p.team)
+        );
+        if (activeTeams.size === 1) {
+          const winTeam = Array.from(activeTeams)[0] || 1;
+          this.updateScores();
+          this.finishTeamMatch(winTeam, `Team ${winTeam === 1 ? 'Alpha 🔵' : 'Bravo 🔴'} eliminated all rivals!`);
+          return;
+        }
+      } else if (survivors.length === 1 && !pendingRespawns) {
+        const winner = survivors[0];
+        this.updateScores();
+        this.finishMatch(winner.sessionId, `${winner.name} dominated the arena — no empty space left for rivals!`, false);
+        return;
       }
     }
 
@@ -455,8 +564,25 @@ export class OfflineMatchEngine {
 
     for (const pl of playerList) {
       if (!pl.alive) continue;
-      const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(pl.x / CELL_SIZE)));
-      const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(pl.y / CELL_SIZE)));
+      let gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(pl.x / CELL_SIZE)));
+      let gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(pl.y / CELL_SIZE)));
+      if (!this.validMask[gy * GRID_SIZE + gx]) {
+        const c = (GRID_SIZE - 1) * 0.5;
+        const dx = gx - c;
+        const dy = gy - c;
+        const d = Math.hypot(dx, dy);
+        if (d > 0) {
+          for (let step = 1; step <= 4; step++) {
+            const sx = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(c + (dx / d) * Math.max(0, d - step))));
+            const sy = Math.max(0, Math.min(GRID_SIZE - 1, Math.round(c + (dy / d) * Math.max(0, d - step))));
+            if (this.validMask[sy * GRID_SIZE + sx]) {
+              gx = sx;
+              gy = sy;
+              break;
+            }
+          }
+        }
+      }
       const capture = this.processPlayerStep(pl, playerList, gx, gy);
       if (capture && capture.capturedCells.length > 0) {
         territoryChanged = true;
@@ -487,7 +613,7 @@ export class OfflineMatchEngine {
           opp.alive = false;
           this.clearPlayerTrail(opp);
           if (lastCapturer && lastCapturer !== opp) lastCapturer.kills += 1;
-          if (this.state.gameMode === 'endless') opp.respawnAt = now + 3000;
+          if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') opp.respawnAt = now + 3000;
           this.emitMsg('playerEliminated', {
             loserSessionId: opp.sessionId,
             winnerSessionId: lastCapturer && lastCapturer !== opp ? lastCapturer.sessionId : '',
@@ -501,7 +627,7 @@ export class OfflineMatchEngine {
         }
       }
 
-      if (this.state.gameMode === 'win') {
+      if (this.state.gameMode === 'win' || this.state.gameMode === 'fog') {
         const survivors = playerList.filter(p => p.alive);
         if (survivors.length === 1) {
           const winner = survivors[0];
@@ -531,18 +657,70 @@ export class OfflineMatchEngine {
         const winner = this.state.players.get(collision.winnerSessionId);
         if (loser) {
           loser.alive = false;
-          this.clearPlayerTrail(loser);
-          if (this.state.gameMode === 'endless') loser.respawnAt = now + 3000;
-          const cleared = this.clearPlayerTerritory(loser.playerIndex);
-          if (cleared.length > 0) {
-            this.state.territoryVersion++;
-            this.emitMsg('territoryDelta', {
-              ownerIndex: 0,
-              cells: [],
-              clearedCells: cleared,
-              version: this.state.territoryVersion,
-              doubleActive: false
-            });
+          if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') loser.respawnAt = now + 3000;
+          if (this.state.gameMode === 'fun' && winner && winner !== loser) {
+            const transferred = this.transferPlayerTerritory(
+              loser.playerIndex,
+              winner.playerIndex,
+              loser,
+              winner.x,
+              winner.y
+            );
+            this.clearPlayerTrail(loser);
+            if (transferred.length > 0) {
+              this.state.territoryVersion++;
+              winner.score += transferred.length * (winner.doubleUntil > now ? 20 : 10);
+              this.emitMsg('territoryDelta', {
+                ownerIndex: winner.playerIndex,
+                cells: transferred,
+                clearedCells: [],
+                version: this.state.territoryVersion,
+                doubleActive: winner.doubleUntil > now
+              });
+            }
+          } else if (this.state.gameMode === 'team') {
+            this.clearPlayerTrail(loser);
+            const aliveTeammate = playerList.find(
+              p => p.alive && p.team === loser.team && p.sessionId !== loser.sessionId
+            );
+            if (aliveTeammate) {
+              const transferred = this.transferPlayerTerritory(loser.playerIndex, aliveTeammate.playerIndex);
+              if (transferred.length > 0) {
+                this.state.territoryVersion++;
+                this.emitMsg('territoryDelta', {
+                  ownerIndex: aliveTeammate.playerIndex,
+                  cells: transferred,
+                  clearedCells: [],
+                  version: this.state.territoryVersion,
+                  doubleActive: false
+                });
+              }
+            } else {
+              const cleared = this.clearPlayerTerritory(loser.playerIndex);
+              if (cleared.length > 0) {
+                this.state.territoryVersion++;
+                this.emitMsg('territoryDelta', {
+                  ownerIndex: 0,
+                  cells: [],
+                  clearedCells: cleared,
+                  version: this.state.territoryVersion,
+                  doubleActive: false
+                });
+              }
+            }
+          } else {
+            this.clearPlayerTrail(loser);
+            const cleared = this.clearPlayerTerritory(loser.playerIndex);
+            if (cleared.length > 0) {
+              this.state.territoryVersion++;
+              this.emitMsg('territoryDelta', {
+                ownerIndex: 0,
+                cells: [],
+                clearedCells: cleared,
+                version: this.state.territoryVersion,
+                doubleActive: false
+              });
+            }
           }
         }
         if (winner) winner.kills += 1;
@@ -558,7 +736,7 @@ export class OfflineMatchEngine {
           color: loser ? loser.color : '#ffffff'
         });
 
-        if (this.state.gameMode === 'win') {
+        if (this.state.gameMode === 'win' || this.state.gameMode === 'fog') {
           const survivors = playerList.filter(p => p.alive);
           if (survivors.length === 1) {
             this.pendingFinish = {
@@ -578,8 +756,26 @@ export class OfflineMatchEngine {
     this.updatePowerUps(playerList, now);
 
     // 5. Timer end
-    if (this.state.gameMode === 'win' && this.state.timeLeft <= 0) {
+    if (this.state.gameMode !== 'endless' && this.state.timeLeft <= 0) {
       this.updateScores();
+      if (this.state.gameMode === 'team') {
+        let t1 = 0;
+        let t2 = 0;
+        for (const p of playerList) {
+          if (p.team === 1) t1 += p.territoryPct;
+          else if (p.team === 2) t2 += p.territoryPct;
+        }
+        if (Math.abs(t1 - t2) < 0.01) {
+          this.finishMatch('', `Time's up! Alpha (${t1.toFixed(1)}%) tied Bravo (${t2.toFixed(1)}%)!`, true);
+        } else {
+          const winTeam = t1 > t2 ? 1 : 2;
+          this.finishTeamMatch(
+            winTeam,
+            `Time's up! Team ${winTeam === 1 ? 'Alpha 🔵' : 'Bravo 🔴'} dominated (${Math.max(t1, t2).toFixed(1)}%)!`
+          );
+        }
+        return;
+      }
       const alive = playerList.filter(p => p.alive);
       const pool = alive.length > 0 ? alive : playerList;
       pool.sort((a, b) => b.territoryPct - a.territoryPct);
@@ -610,8 +806,12 @@ export class OfflineMatchEngine {
 
     const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.x / CELL_SIZE)));
     const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.y / CELL_SIZE)));
-    const onHome = this.grid[gy * GRID_SIZE + gx] === bot.playerIndex;
+    const alliedSet = this.getAlliedIndices(bot, allPlayers);
+    const onHome = alliedSet.has(this.grid[gy * GRID_SIZE + gx]);
     const trailLen = bot.trail.length;
+    const personality = brain.personality || 'builder';
+    const isHunter = personality === 'hunter';
+    const isThief = personality === 'thief';
 
     // 1. Threat check: if bot has exposed trail and an enemy is close to any trail point, retreat!
     let threatened = false;
@@ -619,6 +819,7 @@ export class OfflineMatchEngine {
       let minEnemyToTrail = Infinity;
       for (const other of allPlayers) {
         if (!other.alive || other.sessionId === bot.sessionId) continue;
+        if (bot.team > 0 && other.team === bot.team) continue;
         for (let i = 0; i < bot.trail.length; i += isPro ? 1 : 2) {
           const tp = bot.trail[i];
           const d = Math.hypot(other.x - tp.x, other.y - tp.y);
@@ -627,8 +828,8 @@ export class OfflineMatchEngine {
         const dHead = Math.hypot(other.x - bot.x, other.y - bot.y);
         if (dHead < minEnemyToTrail) minEnemyToTrail = dHead;
       }
-      const dangerDist = isPro ? 245 : 210;
-      const maxTrail = isPro ? 32 : 24;
+      const dangerDist = isHunter ? 175 : isPro ? 245 : 210;
+      const maxTrail = isHunter ? 28 : isThief ? 30 : isPro ? 32 : 22;
       if (minEnemyToTrail < dangerDist || trailLen > maxTrail || now >= brain.returnAt) {
         threatened = true;
         if (bot.hasTeleport && minEnemyToTrail < (isPro ? 180 : 155)) {
@@ -639,18 +840,19 @@ export class OfflineMatchEngine {
     }
 
     if (threatened) {
-      const homePt = this.findNearestOwnedPoint(bot.playerIndex, bot.x, bot.y);
+      const homePt = this.findNearestOwnedPoint(bot.playerIndex, bot.x, bot.y, alliedSet);
       if (homePt) {
         this.targetAngles.set(bot.sessionId, Math.atan2(homePt.y - bot.y, homePt.x - bot.x));
         return;
       }
     }
 
-    // 2. Opportunistic hunting: look for an exposed enemy trail
+    // 2. Tail Hunter / Opportunistic hunting: look for an exposed enemy trail
     let bestPrey = null;
-    let bestPreyDist = isPro ? 380 : 290;
+    let bestPreyDist = isHunter ? 680 : isPro ? 380 : 290;
     for (const other of allPlayers) {
-      if (!other.alive || other.sessionId === bot.sessionId || other.shieldUntil > now) continue;
+      if (!other.alive || other.sessionId === bot.sessionId || other.shieldUntil > now || other.ghostUntil > now) continue;
+      if (bot.team > 0 && other.team === bot.team) continue;
       if (!other.trail || other.trail.length < 2) continue;
       for (let i = 0; i < other.trail.length; i += isPro ? 1 : 2) {
         const tp = other.trail[i];
@@ -662,12 +864,22 @@ export class OfflineMatchEngine {
       }
     }
 
-    if (bestPrey && (onHome || trailLen < (isPro ? 20 : 14))) {
+    if (bestPrey && (onHome || trailLen < (isHunter ? 28 : isPro ? 20 : 14))) {
       this.targetAngles.set(bot.sessionId, Math.atan2(bestPrey.y - bot.y, bestPrey.x - bot.x));
       return;
     }
 
-    // 3. Grab nearby power-up if safe
+    // 3. Territory Thief / Raider: actively steer into opponent territory to steal turf
+    if (isThief && (onHome || trailLen < 22)) {
+      const enemyPt = this.findNearestEnemyPoint(bot, allPlayers);
+      if (enemyPt) {
+        const angToEnemy = Math.atan2(enemyPt.y - bot.y, enemyPt.x - bot.x);
+        this.targetAngles.set(bot.sessionId, normalizeAngle(angToEnemy + (Math.random() - 0.5) * 0.45));
+        return;
+      }
+    }
+
+    // 4. Grab nearby power-up if safe
     if (trailLen < (isPro ? 22 : 14)) {
       let bestPu = null;
       let bestPuDist = isPro ? 310 : 220;
@@ -684,18 +896,21 @@ export class OfflineMatchEngine {
       }
     }
 
-    // 4. Keep away from outer boundary unless riding it briefly
+    // 5. Keep away from outer arena boundary
     const center = ARENA_PIXELS * 0.5;
-    const distFromCenter = Math.hypot(bot.x - center, bot.y - center);
-    if (distFromCenter > ARENA_PIXELS * 0.44) {
+    const dx = bot.x - center;
+    const dy = bot.y - center;
+    const distFromCenter = Math.hypot(dx, dy);
+    const maxR = getArenaRadiusAtAngle(Math.atan2(dy, dx), this.arenaShape, this.arenaParams) * CELL_SIZE;
+    if (distFromCenter > maxR * 0.86) {
       const inward = Math.atan2(center - bot.y, center - bot.x) + (Math.random() - 0.5) * 0.6;
       this.targetAngles.set(bot.sessionId, inward);
       return;
     }
 
-    // 5. Normal loop carving
+    // 6. Normal loop carving (Builder prefers steady safe loops)
     if (onHome) {
-      brain.returnAt = now + (isPro ? 2000 : 1500) + Math.random() * 1400;
+      brain.returnAt = now + (personality === 'builder' ? 1750 : 2200) + Math.random() * 1100;
       if (now >= brain.turnAt) {
         brain.turnAt = now + 700 + Math.random() * 900;
         brain.desiredAngle = normalizeAngle(bot.angle + (Math.random() - 0.5) * 1.8);
@@ -709,14 +924,41 @@ export class OfflineMatchEngine {
     this.targetAngles.set(bot.sessionId, brain.desiredAngle);
   }
 
-  findNearestOwnedPoint(ownerIndex, wx, wy) {
+  findNearestEnemyPoint(bot, allPlayers) {
+    const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.x / CELL_SIZE)));
+    const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.y / CELL_SIZE)));
+    const alliedIndices = new Set([bot.playerIndex]);
+    if (bot.team > 0) {
+      for (const p of allPlayers) {
+        if (p.team === bot.team) alliedIndices.add(p.playerIndex);
+      }
+    }
+    let best = null;
+    let bestD = Infinity;
+    for (let y = 0; y < GRID_SIZE; y += 3) {
+      for (let x = 0; x < GRID_SIZE; x += 3) {
+        const o = this.grid[y * GRID_SIZE + x];
+        if (o > 0 && !alliedIndices.has(o)) {
+          const d = (x - gx) * (x - gx) + (y - gy) * (y - gy);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: x * CELL_SIZE + CELL_SIZE * 0.5, y: y * CELL_SIZE + CELL_SIZE * 0.5 };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  findNearestOwnedPoint(ownerIndex, wx, wy, alliedSet = null) {
     const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(wx / CELL_SIZE)));
     const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(wy / CELL_SIZE)));
     let best = null;
     let bestD = Infinity;
     for (let y = 0; y < GRID_SIZE; y += 2) {
       for (let x = 0; x < GRID_SIZE; x += 2) {
-        if (this.grid[y * GRID_SIZE + x] === ownerIndex) {
+        const o = this.grid[y * GRID_SIZE + x];
+        if (alliedSet ? alliedSet.has(o) : o === ownerIndex) {
           const d = (x - gx) * (x - gx) + (y - gy) * (y - gy);
           if (d < bestD) {
             bestD = d;
@@ -730,7 +972,7 @@ export class OfflineMatchEngine {
 
   stepPlayer(player, dt, now) {
     this.prevPositions.set(player.sessionId, { x: player.x, y: player.y });
-    if (player.freezeUntil > now) return;
+    if (player.freezeUntil > now || player.iceFreezeUntil > now) return;
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
@@ -740,9 +982,12 @@ export class OfflineMatchEngine {
     player.dirY = Math.sin(player.angle);
 
     const center = ARENA_PIXELS * 0.5;
-    const maxR = center - CELL_SIZE * 0.8;
-    const curDist = Math.hypot(player.x - center, player.y - center);
-    const nearBoundary = curDist >= maxR - CELL_SIZE * 1.4;
+    const curDx = player.x - center;
+    const curDy = player.y - center;
+    const curDist = Math.hypot(curDx, curDy);
+    const curTheta = Math.atan2(curDy, curDx);
+    const curMaxR = getArenaRadiusAtAngle(curTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+    const nearBoundary = curDist >= curMaxR - CELL_SIZE * 1.4;
     const speedMult = (player.speedUntil > now ? SPEED_BOOST_MULT : 1.0) * (nearBoundary ? BOUNDARY_SPEED_MULT : 1.0);
     const speed = BASE_SPEED * speedMult;
 
@@ -751,12 +996,18 @@ export class OfflineMatchEngine {
     const dx = nx - center;
     const dy = ny - center;
     const dist = Math.hypot(dx, dy);
+    const theta = Math.atan2(dy, dx);
+    const maxR = getArenaRadiusAtAngle(theta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
     if (dist >= maxR && dist > 0) {
       nx = center + (dx / dist) * maxR;
       ny = center + (dy / dist) * maxR;
-      const radialAng = Math.atan2(dy, dx);
-      const t1 = normalizeAngle(radialAng + Math.PI * 0.5);
-      const t2 = normalizeAngle(radialAng - Math.PI * 0.5);
+      const eps = 0.025;
+      const r1 = getArenaRadiusAtAngle(theta - eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const r2 = getArenaRadiusAtAngle(theta + eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const tx = Math.cos(theta + eps) * r2 - Math.cos(theta - eps) * r1;
+      const ty = Math.sin(theta + eps) * r2 - Math.sin(theta - eps) * r1;
+      const t1 = normalizeAngle(Math.atan2(ty, tx));
+      const t2 = normalizeAngle(t1 + Math.PI);
       const tangent = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle)) ? t1 : t2;
       player.angle = normalizeAngle(player.angle + normalizeAngle(tangent - player.angle) * Math.min(1, dt * 14));
       player.dirX = Math.cos(player.angle);
@@ -767,16 +1018,27 @@ export class OfflineMatchEngine {
     player.y = ny;
   }
 
+  getAlliedIndices(player, allPlayers) {
+    const allied = new Set([player.playerIndex]);
+    if (player.team > 0) {
+      for (const p of allPlayers) {
+        if (p.team === player.team) allied.add(p.playerIndex);
+      }
+    }
+    return allied;
+  }
+
   processPlayerStep(player, allPlayers, gx, gy) {
     const idx = gy * GRID_SIZE + gx;
     const owner = this.grid[idx];
+    const allied = this.getAlliedIndices(player, allPlayers);
     let cells = this.trailCells.get(player.sessionId);
     if (!cells) {
       cells = [];
       this.trailCells.set(player.sessionId, cells);
     }
 
-    if (owner !== player.playerIndex) {
+    if (!allied.has(owner)) {
       const last = cells[cells.length - 1];
       if (!last || last.gx !== gx || last.gy !== gy) {
         if (last) {
@@ -785,7 +1047,7 @@ export class OfflineMatchEngine {
           while (cx !== gx || cy !== gy) {
             if (Math.abs(gx - cx) >= Math.abs(gy - cy)) cx += Math.sign(gx - cx);
             else cy += Math.sign(gy - cy);
-            if (this.grid[cy * GRID_SIZE + cx] === player.playerIndex) break;
+            if (allied.has(this.grid[cy * GRID_SIZE + cx])) break;
             cells.push({ gx: cx, gy: cy });
           }
         } else {
@@ -805,20 +1067,42 @@ export class OfflineMatchEngine {
     const affectedOpponents = new Set();
     for (const c of cells) {
       const cIdx = c.gy * GRID_SIZE + c.gx;
-      if (this.validMask[cIdx] && this.grid[cIdx] !== player.playerIndex) {
+      if (this.validMask[cIdx] && !allied.has(this.grid[cIdx])) {
         if (this.grid[cIdx] > 0) affectedOpponents.add(this.grid[cIdx]);
         this.grid[cIdx] = player.playerIndex;
         captured.push(cIdx);
       }
     }
 
-    const enclosed = this.floodFillEnclosed(player.playerIndex);
+    const enclosed = this.floodFillEnclosed(allied);
     for (const eIdx of enclosed) {
-      if (this.grid[eIdx] > 0 && this.grid[eIdx] !== player.playerIndex) {
+      if (this.grid[eIdx] > 0 && !allied.has(this.grid[eIdx])) {
         affectedOpponents.add(this.grid[eIdx]);
       }
-      this.grid[eIdx] = player.playerIndex;
-      captured.push(eIdx);
+      if (!allied.has(this.grid[eIdx])) {
+        this.grid[eIdx] = player.playerIndex;
+        captured.push(eIdx);
+      }
+    }
+
+    if (player.magnetUntil > Date.now() && captured.length > 0) {
+      const baseSnap = captured.slice();
+      for (const cIdx of baseSnap) {
+        const cx = cIdx % GRID_SIZE;
+        const cy = (cIdx - cx) / GRID_SIZE;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= GRID_SIZE || ny >= GRID_SIZE) continue;
+            const nIdx = ny * GRID_SIZE + nx;
+            if (!this.validMask[nIdx] || allied.has(this.grid[nIdx])) continue;
+            if (this.grid[nIdx] > 0) affectedOpponents.add(this.grid[nIdx]);
+            this.grid[nIdx] = player.playerIndex;
+            captured.push(nIdx);
+          }
+        }
+      }
     }
 
     const clearedOpponentCells = [];
@@ -832,7 +1116,7 @@ export class OfflineMatchEngine {
     return { capturedCells: captured, clearedOpponentCells };
   }
 
-  floodFillEnclosed(ownerIndex) {
+  floodFillEnclosed(allied) {
     const extW = GRID_SIZE + 2;
     const extH = GRID_SIZE + 2;
     const visited = new Uint8Array(extW * extH);
@@ -853,7 +1137,7 @@ export class OfflineMatchEngine {
         const gx = nx - 1;
         const gy = ny - 1;
         if (gx >= 0 && gx < GRID_SIZE && gy >= 0 && gy < GRID_SIZE) {
-          if (this.grid[gy * GRID_SIZE + gx] === ownerIndex) return;
+          if (allied.has(this.grid[gy * GRID_SIZE + gx])) return;
         }
         visited[nIdx] = 1;
         queue[tail++] = nIdx;
@@ -868,7 +1152,7 @@ export class OfflineMatchEngine {
     for (let gy = 0; gy < GRID_SIZE; gy++) {
       for (let gx = 0; gx < GRID_SIZE; gx++) {
         const idx = gy * GRID_SIZE + gx;
-        if (!this.validMask[idx] || this.grid[idx] === ownerIndex) continue;
+        if (!this.validMask[idx] || allied.has(this.grid[idx])) continue;
         if (!visited[(gy + 1) * extW + (gx + 1)]) enclosed.push(idx);
       }
     }
@@ -950,9 +1234,11 @@ export class OfflineMatchEngine {
   checkCollisions(players, now) {
     const hitDistSq = (CELL_SIZE * 0.8) ** 2;
     for (const attacker of players) {
-      if (!attacker.alive) continue;
+      if (!attacker.alive || attacker.ghostUntil > now) continue;
       for (const defender of players) {
         if (!defender.alive || attacker.sessionId === defender.sessionId) continue;
+        if (attacker.team > 0 && attacker.team === defender.team) continue;
+        if (defender.ghostUntil > now) continue;
         const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(defender.x / CELL_SIZE)));
         const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(defender.y / CELL_SIZE)));
         if (this.grid[gy * GRID_SIZE + gx] === defender.playerIndex || defender.trail.length === 0) continue;
@@ -976,6 +1262,25 @@ export class OfflineMatchEngine {
   }
 
   updatePowerUps(players, now) {
+    // Magnet pulls nearby power-ups toward magnetized players
+    for (const pu of this.state.powerUps) {
+      let nearest = null;
+      let nearestDist = CELL_SIZE * 5.5;
+      for (const p of players) {
+        if (!p.alive || p.magnetUntil <= now) continue;
+        const d = Math.hypot(p.x - pu.x, p.y - pu.y);
+        if (d < nearestDist && d > 1) {
+          nearestDist = d;
+          nearest = p;
+        }
+      }
+      if (nearest) {
+        const pull = Math.min(nearestDist, 14);
+        pu.x += ((nearest.x - pu.x) / nearestDist) * pull;
+        pu.y += ((nearest.y - pu.y) / nearestDist) * pull;
+      }
+    }
+
     for (let i = this.state.powerUps.length - 1; i >= 0; i--) {
       const pu = this.state.powerUps[i];
       let pickedBy = null;
@@ -992,7 +1297,16 @@ export class OfflineMatchEngine {
         else if (kind === 'DOUBLE_CAPTURE') pickedBy.doubleUntil = now + 8000;
         else if (kind === 'RADAR') pickedBy.radarUntil = now + 6000;
         else if (kind === 'ZOOM_OUT') pickedBy.zoomOutUntil = now + 8000;
-        else if (kind === 'TELEPORT') pickedBy.hasTeleport = true;
+        else if (kind === 'MAGNET') pickedBy.magnetUntil = now + 8000;
+        else if (kind === 'GHOST') pickedBy.ghostUntil = now + 5000;
+        else if (kind === 'FREEZE') {
+          for (const opp of players) {
+            if (!opp.alive || opp.sessionId === pickedBy.sessionId) continue;
+            if (pickedBy.team > 0 && opp.team === pickedBy.team) continue;
+            opp.iceFreezeUntil = now + 3000;
+          }
+          this.emitMsg('freezeFx', { sessionId: pickedBy.sessionId, team: pickedBy.team, x: pu.x, y: pu.y });
+        } else if (kind === 'TELEPORT') pickedBy.hasTeleport = true;
         else if (kind === 'AREA_BLAST') {
           pickedBy.freezeUntil = now + 1020;
           const bx = pickedBy.x;
@@ -1027,35 +1341,39 @@ export class OfflineMatchEngine {
       this.nextAreaBlastAt = now + 10000;
       const hasBlast = this.state.powerUps.some(p => p && p.kind === 'AREA_BLAST');
       if (!hasBlast && this.state.powerUps.length < 6) {
-        const angle = Math.random() * Math.PI * 2;
-        const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
-        const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);
-        const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(angle) * r);
-        this.state.powerUps.push({
-          id: `pu_${++this.puCounter}`,
-          kind: 'AREA_BLAST',
-          gx,
-          gy,
-          x: gx * CELL_SIZE + CELL_SIZE * 0.5,
-          y: gy * CELL_SIZE + CELL_SIZE * 0.5
-        });
+        for (let a = 0; a < 25; a++) {
+          const gx = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+          const gy = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+          if (!this.validMask[gy * GRID_SIZE + gx]) continue;
+          this.state.powerUps.push({
+            id: `pu_${++this.puCounter}`,
+            kind: 'AREA_BLAST',
+            gx,
+            gy,
+            x: gx * CELL_SIZE + CELL_SIZE * 0.5,
+            y: gy * CELL_SIZE + CELL_SIZE * 0.5
+          });
+          break;
+        }
       }
     }
 
     if (now >= this.nextPuAt && this.state.powerUps.length < 5) {
       this.nextPuAt = now + 7500;
-      const angle = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.4);
-      const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(angle) * r);
-      const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(angle) * r);
-      this.state.powerUps.push({
-        id: `pu_${++this.puCounter}`,
-        kind: POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)],
-        gx,
-        gy,
-        x: gx * CELL_SIZE + CELL_SIZE * 0.5,
-        y: gy * CELL_SIZE + CELL_SIZE * 0.5
-      });
+      for (let a = 0; a < 25; a++) {
+        const gx = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+        const gy = 4 + Math.floor(Math.random() * (GRID_SIZE - 8));
+        if (!this.validMask[gy * GRID_SIZE + gx]) continue;
+        this.state.powerUps.push({
+          id: `pu_${++this.puCounter}`,
+          kind: POWERUP_TYPES[Math.floor(Math.random() * POWERUP_TYPES.length)],
+          gx,
+          gy,
+          x: gx * CELL_SIZE + CELL_SIZE * 0.5,
+          y: gy * CELL_SIZE + CELL_SIZE * 0.5
+        });
+        break;
+      }
     }
   }
 
@@ -1074,48 +1392,101 @@ export class OfflineMatchEngine {
     this.emitMsg('teleportFx', { sessionId: player.sessionId, fromX, fromY, toX: pt.x, toY: pt.y, color: player.color });
   }
 
-  spawnAtEmptyArea(ownerIndex, alivePlayers) {
-    let bestGx = 50;
-    let bestGy = 50;
-    let bestScore = -1;
-    for (let i = 0; i < 20; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const r = Math.sqrt(Math.random()) * (GRID_SIZE * 0.36);
-      const gx = Math.round(GRID_SIZE * 0.5 + Math.cos(ang) * r);
-      const gy = Math.round(GRID_SIZE * 0.5 + Math.sin(ang) * r);
-      if (!this.validMask[gy * GRID_SIZE + gx]) continue;
-      let minD = Infinity;
-      for (const p of alivePlayers) {
-        if (!p.alive) continue;
-        minD = Math.min(minD, Math.hypot(p.x / CELL_SIZE - gx, p.y / CELL_SIZE - gy));
-      }
-      if (minD > bestScore) {
-        bestScore = minD;
-        bestGx = gx;
-        bestGy = gy;
+  isCircleCompletelyEmpty(cx, cy, radius) {
+    const rSq = (radius + 0.5) * (radius + 0.5);
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx * dx + dy * dy > rSq) continue;
+        const gx = cx + dx;
+        const gy = cy + dy;
+        if (gx < 1 || gy < 1 || gx >= GRID_SIZE - 1 || gy >= GRID_SIZE - 1) return false;
+        const idx = gy * GRID_SIZE + gx;
+        if (!this.validMask[idx] || this.grid[idx] !== 0) return false;
       }
     }
-    const cells = [];
-    for (let dy = -3; dy <= 3; dy++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        if (dx * dx + dy * dy > 10) continue;
-        const nx = bestGx + dx;
-        const ny = bestGy + dy;
-        if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE) {
-          const idx = ny * GRID_SIZE + nx;
-          if (this.validMask[idx]) {
-            this.grid[idx] = ownerIndex;
-            cells.push(idx);
+    return true;
+  }
+
+  findRandomEmptyStart(placed) {
+    const c = (GRID_SIZE - 1) * 0.5;
+    let chosen = null;
+    let bestSep = -1;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 10 + Math.sqrt(Math.random()) * 28;
+      const gx = Math.round(c + Math.cos(ang) * rad);
+      const gy = Math.round(c + Math.sin(ang) * rad);
+      if (!this.isCircleCompletelyEmpty(gx, gy, 3)) continue;
+      let minSep = placed.length === 0 ? 50 : Infinity;
+      for (const p of placed) minSep = Math.min(minSep, Math.hypot(p.gx - gx, p.gy - gy));
+      if (minSep > bestSep) {
+        bestSep = minSep;
+        chosen = { gx, gy, angle: Math.atan2(c - gy, c - gx) };
+        if (minSep >= 24) break;
+      }
+    }
+    return chosen;
+  }
+
+  spawnAtEmptyArea(ownerIndex, alivePlayers) {
+    const c = (GRID_SIZE - 1) * 0.5;
+    for (const radius of [3, 2]) {
+      let bestGx = -1;
+      let bestGy = -1;
+      let bestScore = -1;
+
+      const scoreCandidate = (gx, gy) => {
+        if (!this.isCircleCompletelyEmpty(gx, gy, radius)) return;
+        let minD = alivePlayers.length === 0 ? 40 : Infinity;
+        for (const p of alivePlayers) {
+          if (!p.alive) continue;
+          minD = Math.min(minD, Math.hypot(p.x / CELL_SIZE - gx, p.y / CELL_SIZE - gy));
+        }
+        if (minD > bestScore) {
+          bestScore = minD;
+          bestGx = gx;
+          bestGy = gy;
+        }
+      };
+
+      for (let i = 0; i < 90; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * 40;
+        scoreCandidate(Math.round(c + Math.cos(ang) * r), Math.round(c + Math.sin(ang) * r));
+      }
+      if (bestGx === -1) {
+        for (let gy = 4; gy < GRID_SIZE - 4; gy += 3) {
+          for (let gx = 4; gx < GRID_SIZE - 4; gx += 3) {
+            scoreCandidate(gx, gy);
           }
         }
       }
+
+      if (bestGx !== -1) {
+        const cells = [];
+        const rSq = (radius + 0.5) * (radius + 0.5);
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (dx * dx + dy * dy > rSq) continue;
+            const nx = bestGx + dx;
+            const ny = bestGy + dy;
+            const idx = ny * GRID_SIZE + nx;
+            if (nx >= 0 && nx < GRID_SIZE && ny >= 0 && ny < GRID_SIZE && this.validMask[idx]) {
+              this.grid[idx] = ownerIndex;
+              cells.push(idx);
+            }
+          }
+        }
+        return {
+          canSpawn: true,
+          x: bestGx * CELL_SIZE + CELL_SIZE * 0.5,
+          y: bestGy * CELL_SIZE + CELL_SIZE * 0.5,
+          angle: Math.atan2(c - bestGy, c - bestGx),
+          cells
+        };
+      }
     }
-    return {
-      x: bestGx * CELL_SIZE + CELL_SIZE * 0.5,
-      y: bestGy * CELL_SIZE + CELL_SIZE * 0.5,
-      angle: Math.atan2(50 - bestGy, 50 - bestGx),
-      cells
-    };
+    return { canSpawn: false, x: 0, y: 0, angle: 0, cells: [] };
   }
 
   clearPlayerTrail(player) {
@@ -1134,6 +1505,43 @@ export class OfflineMatchEngine {
     return cleared;
   }
 
+  transferPlayerTerritory(fromOwnerIndex, toOwnerIndex, loser, cutX, cutY) {
+    const transferred = [];
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      if (this.grid[i] === fromOwnerIndex) {
+        this.grid[i] = toOwnerIndex;
+        transferred.push(i);
+      }
+    }
+    if (loser) {
+      const cells = this.trailCells.get(loser.sessionId);
+      if (cells && cells.length > 0) {
+        let cutIdx = cells.length - 1;
+        if (typeof cutX === 'number' && typeof cutY === 'number') {
+          const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(cutX / CELL_SIZE)));
+          const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(cutY / CELL_SIZE)));
+          let bestDist = Infinity;
+          for (let i = 0; i < cells.length; i++) {
+            const d = (cells[i].gx - gx) ** 2 + (cells[i].gy - gy) ** 2;
+            if (d < bestDist) {
+              bestDist = d;
+              cutIdx = i;
+            }
+          }
+        }
+        for (let i = 0; i <= cutIdx; i++) {
+          const c = cells[i];
+          const idx = c.gy * GRID_SIZE + c.gx;
+          if (this.validMask[idx] && this.grid[idx] !== toOwnerIndex) {
+            this.grid[idx] = toOwnerIndex;
+            transferred.push(idx);
+          }
+        }
+      }
+    }
+    return transferred;
+  }
+
   countCells(ownerIndex) {
     let c = 0;
     for (let i = 0; i < TOTAL_CELLS; i++) if (this.grid[i] === ownerIndex) c++;
@@ -1150,6 +1558,33 @@ export class OfflineMatchEngine {
       const c = counts.get(p.playerIndex) || 0;
       p.territoryPct = Number(((c / this.validCellCount) * 100).toFixed(2));
     });
+  }
+
+  finishTeamMatch(winTeam, reason) {
+    this.state.winningTeam = winTeam;
+    let bestPlayer = null;
+    this.state.players.forEach(p => {
+      if (p.team === winTeam && (!bestPlayer || p.territoryPct > bestPlayer.territoryPct)) {
+        bestPlayer = p;
+      }
+    });
+    const teamLabel = winTeam === 1 ? 'TEAM ALPHA 🔵' : 'TEAM BRAVO 🔴';
+    this.state.phase = 'ended';
+    this.state.isDraw = false;
+    this.state.winnerSessionId = bestPlayer ? bestPlayer.sessionId : '';
+    this.state.winnerName = teamLabel;
+    this.state.winnerColor = winTeam === 1 ? '#00d4ff' : '#f43f5e';
+    this.state.winnerReason = reason;
+    this.emitMsg('matchEnd', {
+      isDraw: false,
+      winningTeam: winTeam,
+      winnerSessionId: this.state.winnerSessionId,
+      winnerName: teamLabel,
+      winnerColor: this.state.winnerColor,
+      reason,
+      duration: Math.round(this.state.matchDuration)
+    });
+    this.emitState();
   }
 
   finishMatch(winnerSessionId, reason, isDraw) {

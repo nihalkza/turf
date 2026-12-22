@@ -20,6 +20,9 @@ export class GameScene extends Phaser.Scene {
     this.dramaticCam = null;
     this.snapEffects = [];
     this.localZoomOutUntil = 0;
+    this.isFogMode = false;
+    this.fogOverlay = null;
+    this.localHasRadar = false;
   }
 
   create() {
@@ -68,6 +71,7 @@ export class GameScene extends Phaser.Scene {
         if (msg.sessionId === roomManager.room?.sessionId) {
           soundManager.playPowerUp(msg.kind);
         }
+        this.playerEntities.get(msg.sessionId)?.showPowerBadge(msg.kind);
         this.spawnBurst(msg.x, msg.y, 0xfacc15, 16);
       }),
       roomManager.on('shieldDeflect', msg => {
@@ -91,6 +95,27 @@ export class GameScene extends Phaser.Scene {
         }
         const col = parseInt((msg.color || '#f97316').replace('#', ''), 16);
         this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 160, msg.durationMs || 1000);
+      }),
+      roomManager.on('freezeFx', msg => {
+        if (msg.sessionId === roomManager.room?.sessionId) {
+          soundManager.playPowerUp('FREEZE');
+        }
+        this.spawnBurst(msg.x, msg.y, 0x38bdf8, 28);
+        const ring = this.add.circle(msg.x, msg.y, 30, 0x38bdf8, 0.25).setDepth(12);
+        ring.setStrokeStyle(5, 0xbae6fd, 0.95);
+        this.tweens.add({
+          targets: ring,
+          radius: 420,
+          alpha: 0,
+          duration: 650,
+          ease: 'Cubic.easeOut',
+          onComplete: () => ring.destroy()
+        });
+        this.playerEntities.forEach((entity, sid) => {
+          if (sid !== msg.sessionId && entity.alive) {
+            this.spawnEmojiReaction(entity.x, entity.y, '🥶');
+          }
+        });
       }),
       roomManager.on('playerEliminated', msg => {
         const myId = roomManager.room?.sessionId;
@@ -162,8 +187,21 @@ export class GameScene extends Phaser.Scene {
     const myId = roomManager.room?.sessionId;
     const nowApprox = Date.now();
 
+    if (state.arenaShape) {
+      this.territory?.setArenaShape(state.arenaShape, state.arenaParams);
+    }
+    this.territory?.setOwnerColors(state.players);
+    this.isFogMode = state.gameMode === 'fog';
+    if (this.isFogMode && !this.fogOverlay) {
+      this.ensureFogOverlay();
+    }
+    if (this.fogOverlay) {
+      this.fogOverlay.setVisible(this.isFogMode);
+    }
+
     const localPlayer = myId ? state.players.get(myId) : null;
     const localHasRadar = !!(localPlayer && localPlayer.radarUntil > nowApprox);
+    this.localHasRadar = localHasRadar;
     this.localZoomOutUntil = localPlayer?.zoomOutUntil || 0;
 
     this.inputCtrl?.setEnabled(state.phase === 'playing' && !!(localPlayer && localPlayer.alive));
@@ -187,15 +225,19 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // Sync power-ups
+    // Sync power-ups (update position too for Magnet pull)
     const seenPu = new Set();
     if (state.powerUps) {
       for (let i = 0; i < state.powerUps.length; i++) {
         const pu = state.powerUps[i];
         if (!pu) continue;
         seenPu.add(pu.id);
-        if (!this.powerUpEntities.has(pu.id)) {
-          this.powerUpEntities.set(pu.id, new PowerUpEntity(this, pu));
+        let entity = this.powerUpEntities.get(pu.id);
+        if (!entity) {
+          entity = new PowerUpEntity(this, pu);
+          this.powerUpEntities.set(pu.id, entity);
+        } else {
+          entity.container.setPosition(pu.x, pu.y);
         }
       }
     }
@@ -520,12 +562,40 @@ export class GameScene extends Phaser.Scene {
     if (myEntity && myEntity.alive) {
       this.cameraCtrl?.follow(myEntity.x, myEntity.y, dt);
       this.checkNearOpponentEmotions(myEntity);
+      if (this.fogOverlay && this.isFogMode) {
+        this.fogOverlay.setPosition(myEntity.x, myEntity.y);
+        const fogScale = this.localHasRadar || Date.now() < this.localZoomOutUntil ? 1.38 : 1.0;
+        this.fogOverlay.setScale(fogScale);
+      }
     } else if (roomManager.spectateTargetId) {
       const specEntity = this.playerEntities.get(roomManager.spectateTargetId);
       if (specEntity && specEntity.alive) {
         this.cameraCtrl?.follow(specEntity.x, specEntity.y, dt);
+        if (this.fogOverlay && this.isFogMode) {
+          this.fogOverlay.setPosition(specEntity.x, specEntity.y);
+        }
       }
     }
+  }
+
+  ensureFogOverlay() {
+    if (this.fogOverlay) return;
+    const key = 'fog-torch-overlay';
+    if (!this.textures.exists(key)) {
+      const size = 1024;
+      const canvasTex = this.textures.createCanvas(key, size, size);
+      const ctx = canvasTex.getContext();
+      const half = size * 0.5;
+      const grad = ctx.createRadialGradient(half, half, 42, half, half, 130);
+      grad.addColorStop(0, 'rgba(4, 6, 16, 0)');
+      grad.addColorStop(0.55, 'rgba(4, 6, 16, 0.35)');
+      grad.addColorStop(0.85, 'rgba(4, 6, 16, 0.92)');
+      grad.addColorStop(1, 'rgba(4, 6, 16, 0.98)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+      canvasTex.refresh();
+    }
+    this.fogOverlay = this.add.image(1000, 1000, key).setDepth(25).setDisplaySize(5200, 5200);
   }
 
   cleanupScene() {
@@ -550,5 +620,7 @@ export class GameScene extends Phaser.Scene {
     this.powerUpEntities.clear();
     this.territory?.destroy();
     this.territory = null;
+    this.fogOverlay?.destroy();
+    this.fogOverlay = null;
   }
 }

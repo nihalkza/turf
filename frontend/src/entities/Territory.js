@@ -1,3 +1,5 @@
+import { getArenaBoundaryPoints, parseArenaParams } from '../game/ArenaShape.js';
+
 export const GRID_SIZE = 100;
 export const CELL_SIZE = 20;
 export const TEX_CELL = 10; // 1000x1000 CanvasTexture scaled 2x -> 2000x2000 arena
@@ -7,7 +9,8 @@ const OWNER_COLORS = {
   2: '#a855f7',
   3: '#22c55e',
   4: '#f59e0b',
-  5: '#f43f5e'
+  5: '#f43f5e',
+  6: '#38bdf8'
 };
 
 const OWNER_DARK = {
@@ -15,8 +18,17 @@ const OWNER_DARK = {
   2: '#7e22ce',
   3: '#15803d',
   4: '#b45309',
-  5: '#be123c'
+  5: '#be123c',
+  6: '#0369a1'
 };
+
+function darkenHex(hex) {
+  const num = parseInt((hex || '#00c4f0').replace('#', ''), 16);
+  const r = Math.max(0, Math.round(((num >> 16) & 255) * 0.68));
+  const g = Math.max(0, Math.round(((num >> 8) & 255) * 0.68));
+  const b = Math.max(0, Math.round((num & 255) * 0.68));
+  return `#${((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1)}`;
+}
 
 export class Territory {
   constructor(scene) {
@@ -32,14 +44,55 @@ export class Territory {
     this.sprite.setDisplaySize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
     this.sprite.setDepth(1);
 
-    // Circular double-neon arena border
+    // Dynamic neon arena border (circle, oval, or wavy)
     this.borderGfx = scene.add.graphics();
     this.borderGfx.setDepth(2);
-    this.borderGfx.lineStyle(12, 0x00d4ff, 0.25);
-    this.borderGfx.strokeCircle(1000, 1000, 980);
-    this.borderGfx.lineStyle(4, 0xa855f7, 0.9);
-    this.borderGfx.strokeCircle(1000, 1000, 972);
+    this.arenaShape = 'circle';
+    this.arenaParams = '';
+    this.arenaShapeKey = '';
+    this.ownerColors = new Map();
+    this.setArenaShape('circle', '');
 
+    this.redrawAll();
+  }
+
+  setOwnerColors(players) {
+    if (!players) return;
+    let changed = false;
+    players.forEach(ps => {
+      if (!ps || !ps.playerIndex || !ps.color) return;
+      if (this.ownerColors.get(ps.playerIndex) !== ps.color) {
+        this.ownerColors.set(ps.playerIndex, ps.color);
+        changed = true;
+      }
+    });
+    if (changed) this.redrawAll();
+  }
+
+  setArenaShape(shape = 'circle', paramsJson = '') {
+    const key = `${shape}|${paramsJson || ''}`;
+    if (this.arenaShapeKey === key) return;
+    this.arenaShapeKey = key;
+    this.arenaShape = shape || 'circle';
+    this.arenaParams = paramsJson || '';
+
+    this.borderGfx.clear();
+    if (!shape || shape === 'circle') {
+      this.borderGfx.lineStyle(12, 0x00d4ff, 0.25);
+      this.borderGfx.strokeCircle(1000, 1000, 980);
+      this.borderGfx.lineStyle(4, 0xa855f7, 0.9);
+      this.borderGfx.strokeCircle(1000, 1000, 972);
+      this.redrawAll();
+      return;
+    }
+
+    const params = parseArenaParams(shape, paramsJson);
+    const outerPts = getArenaBoundaryPoints(shape, params, 2000, CELL_SIZE, 16, 180);
+    const innerPts = getArenaBoundaryPoints(shape, params, 2000, CELL_SIZE, 24, 180);
+    this.borderGfx.lineStyle(12, 0x00d4ff, 0.28);
+    this.borderGfx.strokePoints(outerPts, true);
+    this.borderGfx.lineStyle(4, 0xa855f7, 0.92);
+    this.borderGfx.strokePoints(innerPts, true);
     this.redrawAll();
   }
 
@@ -169,7 +222,17 @@ export class Territory {
 
     this.ctx.save();
     this.ctx.beginPath();
-    this.ctx.arc(texSize * 0.5, texSize * 0.5, r, 0, Math.PI * 2);
+    if (!this.arenaShape || this.arenaShape === 'circle') {
+      this.ctx.arc(texSize * 0.5, texSize * 0.5, r, 0, Math.PI * 2);
+    } else {
+      const params = parseArenaParams(this.arenaShape, this.arenaParams);
+      const pts = getArenaBoundaryPoints(this.arenaShape, params, texSize, TEX_CELL, 8, 140);
+      if (pts.length > 0) {
+        this.ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) this.ctx.lineTo(pts[i].x, pts[i].y);
+        this.ctx.closePath();
+      }
+    }
     this.ctx.clip();
 
     // Neutral arena tint inside the circle
@@ -186,8 +249,9 @@ export class Territory {
       const loops = this.extractSmoothContours(owner);
       if (loops.length === 0) continue;
 
-      const fillCol = OWNER_COLORS[owner] || OWNER_COLORS[1];
-      const darkCol = OWNER_DARK[owner] || OWNER_DARK[1];
+      const customColor = this.ownerColors.get(owner);
+      const fillCol = customColor || OWNER_COLORS[owner] || OWNER_COLORS[1];
+      const darkCol = customColor ? darkenHex(customColor) : (OWNER_DARK[owner] || OWNER_DARK[1]);
 
       // 3D base lip offset slightly downward
       this.ctx.save();

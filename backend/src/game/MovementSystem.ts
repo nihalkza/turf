@@ -1,4 +1,5 @@
 import { PlayerState } from '../schemas/PlayerState';
+import { ArenaShapeParams, getArenaRadiusAtAngle, parseArenaParams } from './ArenaShape';
 
 export const GRID_SIZE = 100;
 export const CELL_SIZE = 20;
@@ -17,6 +18,13 @@ function normalizeAngle(a: number): number {
 export class MovementSystem {
   private targetAngles = new Map<string, number>();
   private prevPositions = new Map<string, { x: number; y: number }>();
+  private arenaShape = 'circle';
+  private arenaParams: ArenaShapeParams = parseArenaParams('circle');
+
+  setArenaShape(shape: string, paramsJson?: string): void {
+    this.arenaShape = shape || 'circle';
+    this.arenaParams = parseArenaParams(this.arenaShape, paramsJson);
+  }
 
   setTargetDirection(sessionId: string, dx: number, dy: number): void {
     this.targetAngles.set(sessionId, Math.atan2(dy, dx));
@@ -40,7 +48,7 @@ export class MovementSystem {
     if (!player.alive) return;
 
     this.prevPositions.set(player.sessionId, { x: player.x, y: player.y });
-    if (player.freezeUntil > now) return;
+    if (player.freezeUntil > now || player.iceFreezeUntil > now) return;
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
@@ -52,9 +60,12 @@ export class MovementSystem {
     player.dirY = Math.sin(player.angle);
 
     const center = ARENA_PIXELS * 0.5;
-    const maxR = center - CELL_SIZE * 0.8;
-    const curDist = Math.hypot(player.x - center, player.y - center);
-    const nearBoundary = curDist >= maxR - CELL_SIZE * 1.4;
+    const curDx = player.x - center;
+    const curDy = player.y - center;
+    const curDist = Math.hypot(curDx, curDy);
+    const curTheta = Math.atan2(curDy, curDx);
+    const curMaxR = getArenaRadiusAtAngle(curTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+    const nearBoundary = curDist >= curMaxR - CELL_SIZE * 1.4;
     const speedMult = (player.speedUntil > now ? SPEED_BOOST_MULT : 1.0) * (nearBoundary ? BOUNDARY_SPEED_MULT : 1.0);
     const speed = BASE_SPEED * speedMult;
 
@@ -63,14 +74,20 @@ export class MovementSystem {
     const dx = nx - center;
     const dy = ny - center;
     const dist = Math.hypot(dx, dy);
+    const theta = Math.atan2(dy, dx);
+    const maxR = getArenaRadiusAtAngle(theta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
     if (dist >= maxR && dist > 0) {
       nx = center + (dx / dist) * maxR;
       ny = center + (dy / dist) * maxR;
 
-      // Auto-steer smoothly along the circular boundary tangent so the player never gets stuck
-      const radialAng = Math.atan2(dy, dx);
-      const t1 = normalizeAngle(radialAng + Math.PI * 0.5);
-      const t2 = normalizeAngle(radialAng - Math.PI * 0.5);
+      // Auto-steer smoothly along the boundary tangent (supports circle, oval, and wavy borders)
+      const eps = 0.025;
+      const r1 = getArenaRadiusAtAngle(theta - eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const r2 = getArenaRadiusAtAngle(theta + eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const tx = Math.cos(theta + eps) * r2 - Math.cos(theta - eps) * r1;
+      const ty = Math.sin(theta + eps) * r2 - Math.sin(theta - eps) * r1;
+      const t1 = normalizeAngle(Math.atan2(ty, tx));
+      const t2 = normalizeAngle(t1 + Math.PI);
       const tangent = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle)) ? t1 : t2;
       player.angle = normalizeAngle(player.angle + normalizeAngle(tangent - player.angle) * Math.min(1, dt * 14));
       player.dirX = Math.cos(player.angle);

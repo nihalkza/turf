@@ -157,6 +157,27 @@ export function createMenuScreen(root, actions) {
                     <span>Pauses briefly &amp; expands a massive 4x4 circular capture wave around you!</span>
                   </div>
                 </div>
+                <div class="guide-card" style="border-color:rgba(244,63,94,0.5);">
+                  <div class="guide-card-icon">🧲</div>
+                  <div class="guide-card-body">
+                    <strong>MAGNET <span class="pu-dur">8s</span></strong>
+                    <span>Pulls nearby power-ups toward you &amp; widens every capture with a magnetic halo!</span>
+                  </div>
+                </div>
+                <div class="guide-card" style="border-color:rgba(226,232,240,0.5);">
+                  <div class="guide-card-icon">👻</div>
+                  <div class="guide-card-body">
+                    <strong>GHOST MODE <span class="pu-dur">5s</span></strong>
+                    <span>Phase through enemies — nobody can cut your tail while Ghost is active!</span>
+                  </div>
+                </div>
+                <div class="guide-card" style="border-color:rgba(56,189,248,0.55);">
+                  <div class="guide-card-icon">❄️</div>
+                  <div class="guide-card-body">
+                    <strong>FREEZE BOMB <span class="pu-dur">3s</span></strong>
+                    <span>Freezes all enemy players in place for 3 seconds — slice their exposed tails!</span>
+                  </div>
+                </div>
                 <div class="guide-card" style="border-color:rgba(14,165,233,0.5);">
                   <div class="guide-card-icon">🔭</div>
                   <div class="guide-card-body">
@@ -233,9 +254,12 @@ export function createMenuScreen(root, actions) {
       <div id="play-mode-popover" class="play-mode-popover hidden" role="dialog" aria-label="Choose Battle Mode">
         <div class="popover-title">CHOOSE YOUR REALM</div>
         <div class="offline-mode-block">
-          <div class="offline-mode-tabs" role="group" aria-label="Shadow Realm Rules">
-            <button id="off-mode-win" type="button" class="off-mode-tab active">🏆 Win Mode</button>
-            <button id="off-mode-endless" type="button" class="off-mode-tab">♾️ Endless 100%</button>
+          <div class="offline-mode-tabs" role="group" aria-label="Shadow Realm Rules" style="flex-wrap:wrap;">
+            <button id="off-mode-win" type="button" class="off-mode-tab active">🏆 Win</button>
+            <button id="off-mode-endless" type="button" class="off-mode-tab">♾️ Endless</button>
+            <button id="off-mode-fun" type="button" class="off-mode-tab">🔥 Fun</button>
+            <button id="off-mode-team" type="button" class="off-mode-tab">🤝 Team</button>
+            <button id="off-mode-fog" type="button" class="off-mode-tab hidden">🌑 Fog</button>
           </div>
           <button id="play-offline-btn" type="button" class="mode-choice-btn mode-shadow">
             <span class="mode-choice-icon">⚔️</span>
@@ -429,35 +453,46 @@ export function createMenuScreen(root, actions) {
   const playPopover = el.querySelector('#play-mode-popover');
   const offModeWinBtn = el.querySelector('#off-mode-win');
   const offModeEndlessBtn = el.querySelector('#off-mode-endless');
+  const offModeFunBtn = el.querySelector('#off-mode-fun');
+  const offModeTeamBtn = el.querySelector('#off-mode-team');
+  const offModeFogBtn = el.querySelector('#off-mode-fog');
   const offModeDesc = el.querySelector('#off-mode-desc');
   const createBtn = el.querySelector('#play-online-btn');
   const offlineBtn = el.querySelector('#play-offline-btn');
 
-  let offlineMode = localStorage.getItem('tt_offline_mode') === 'endless' ? 'endless' : 'win';
+  const savedOffMode = localStorage.getItem('tt_offline_mode');
+  const validOffModes = ['win', 'endless', 'fun', 'team'];
+  let offlineMode = validOffModes.includes(savedOffMode) ? savedOffMode : 'win';
   const syncOfflineModeUi = () => {
     offModeWinBtn.classList.toggle('active', offlineMode === 'win');
     offModeEndlessBtn.classList.toggle('active', offlineMode === 'endless');
+    offModeFunBtn.classList.toggle('active', offlineMode === 'fun');
+    offModeTeamBtn.classList.toggle('active', offlineMode === 'team');
+    offModeFogBtn.classList.toggle('active', offlineMode === 'fog');
     offModeDesc.textContent =
       offlineMode === 'endless'
         ? '1v1 Endless • Pro Rival (8/10), race to 100%'
-        : '5P Win Mode • Cut all rivals or hit 100%';
+        : offlineMode === 'fun'
+          ? '5P Fun • Slice tail to claim cut-to-base turf!'
+          : offlineMode === 'team'
+            ? '3v3 Team Battle • Alpha 🔵 vs Bravo 🔴 (teammates safe!)'
+            : offlineMode === 'fog'
+              ? '5P Fog of War • Dark arena with torchlight around you!'
+              : '5P Win Mode • Cut all rivals or hit 100%';
   };
   syncOfflineModeUi();
 
-  offModeWinBtn.onclick = e => {
-    e.stopPropagation();
+  const setOffMode = m => {
     soundManager.playClick();
-    offlineMode = 'win';
-    localStorage.setItem('tt_offline_mode', 'win');
+    offlineMode = m;
+    localStorage.setItem('tt_offline_mode', m);
     syncOfflineModeUi();
   };
-  offModeEndlessBtn.onclick = e => {
-    e.stopPropagation();
-    soundManager.playClick();
-    offlineMode = 'endless';
-    localStorage.setItem('tt_offline_mode', 'endless');
-    syncOfflineModeUi();
-  };
+  offModeWinBtn.onclick = e => { e.stopPropagation(); setOffMode('win'); };
+  offModeEndlessBtn.onclick = e => { e.stopPropagation(); setOffMode('endless'); };
+  offModeFunBtn.onclick = e => { e.stopPropagation(); setOffMode('fun'); };
+  offModeTeamBtn.onclick = e => { e.stopPropagation(); setOffMode('team'); };
+  offModeFogBtn.onclick = e => { e.stopPropagation(); setOffMode('fog'); };
 
   const joinBtn = el.querySelector('#join-room-btn');
   const openRoomsList = el.querySelector('#open-rooms-list');

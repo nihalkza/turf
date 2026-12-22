@@ -6,8 +6,17 @@ const COLOR_BY_INDEX = {
   2: '#a855f7',
   3: '#22c55e',
   4: '#f59e0b',
-  5: '#f43f5e'
+  5: '#f43f5e',
+  6: '#38bdf8'
 };
+
+function hexToAbgr(hex) {
+  const num = parseInt((hex || '#00d4ff').replace('#', ''), 16);
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return ((0xff << 24) | (b << 16) | (g << 8) | r) >>> 0;
+}
 
 export function createGameHudScreen(root, actions) {
   const el = document.createElement('section');
@@ -54,7 +63,10 @@ export function createGameHudScreen(root, actions) {
         <span id="spec-label">👁️ SPECTATING</span>
         <button id="spec-next-btn" class="chip-btn" style="padding:4px 9px;">▶</button>
       </div>
-      <button id="spec-rejoin-btn" class="btn btn-primary" style="width:100%;padding:7px 14px;font-size:0.78rem;border-radius:999px;">🔄 REJOIN / NEW GAME</button>
+      <div style="display:flex;gap:6px;width:100%;">
+        <button id="spec-rejoin-btn" class="btn btn-primary" style="flex:1;padding:7px 10px;font-size:0.75rem;border-radius:999px;">🔄 NEW GAME</button>
+        <button id="spec-exit-btn" class="btn btn-danger" style="flex:1;padding:7px 10px;font-size:0.75rem;border-radius:999px;">🚪 EXIT</button>
+      </div>
     </div>
     <div id="countdown-banner" class="countdown-banner hidden">3</div>
 
@@ -67,7 +79,8 @@ export function createGameHudScreen(root, actions) {
       </div>
       <div class="hud-actions">
         <button id="teleport-btn" class="teleport-btn hidden">🌀 TELEPORT</button>
-        <button id="pause-btn" class="btn btn-ghost" style="padding:10px 14px;">❚❚</button>
+        <button id="exit-match-btn" class="btn btn-danger" style="padding:10px 12px;font-size:0.76rem;border-radius:14px;">🚪 EXIT</button>
+        <button id="pause-btn" class="btn btn-ghost" style="padding:10px 13px;">❚❚</button>
       </div>
     </div>
   `;
@@ -104,10 +117,12 @@ export function createGameHudScreen(root, actions) {
     0xffea3393, // 2: #9333ea -> R=93, G=33, B=ea, A=ff => 0xffea3393
     0xff4aa316, // 3: #16a34a -> R=16, G=a3, B=4a, A=ff => 0xff4aa316
     0xff0677d9, // 4: #d97706 -> R=d9, G=77, B=06, A=ff => 0xff0677d9
-    0xff481de1  // 5: #e11d48 -> R=e1, G=1d, B=48, A=ff => 0xff481de1
+    0xff481de1, // 5: #e11d48 -> R=e1, G=1d, B=48, A=ff => 0xff481de1
+    0xfff8bd38  // 6: #38bdf8
   ]);
   MM_COLORS[0] = 0xff20110b;
   let lastMmVersion = -1;
+  let lastMmColorKey = '';
   let lastStandingsKey = '';
   const tugBar = el.querySelector('#tug-bar');
   const standingsStrip = el.querySelector('#standings-strip');
@@ -129,20 +144,31 @@ export function createGameHudScreen(root, actions) {
     soundManager.playClick();
     actions.onRejoinNewGame?.();
   };
+  el.querySelector('#spec-exit-btn').onclick = () => {
+    soundManager.playClick();
+    actions.onExitMatch?.();
+  };
 
   const PU_DESCRIPTIONS = {
     SPEED: '⚡ SPEED BOOST — +45% move speed (5s)',
     SHIELD: '🛡️ SHIELD — Blocks 1 trail cut (5s)',
     TELEPORT: '🌀 TELEPORT — Tap button to warp home safely',
     DOUBLE_CAPTURE: '2X DOUBLE — 2x capture points (8s)',
-    RADAR: '📡 RADAR — Reveals all enemies (6s)',
-    ZOOM_OUT: '🔭 ZOOM OUT — Wide arena camera view (8s)',
-    AREA_BLAST: '💥 4x4 BLAST — Captures huge expanding circle around you'
+    RADAR: '📡 RADAR — Tracks all rivals (6s)',
+    ZOOM_OUT: '🔭 ZOOM OUT — Wide arena view (8s)',
+    AREA_BLAST: '💥 4x4 BLAST — Expands circular turf!',
+    MAGNET: '🧲 MAGNET — Pulls power-ups & widens capture (8s)',
+    GHOST: '👻 GHOST — Invulnerable trail phase (5s)',
+    FREEZE: '❄️ FREEZE BOMB — Freezes all rivals (3s)'
   };
 
   el.querySelector('#pause-btn').onclick = () => {
     soundManager.playClick();
     actions.onPause();
+  };
+  el.querySelector('#exit-match-btn').onclick = () => {
+    soundManager.playClick();
+    actions.onExitMatch?.();
   };
 
   teleportBtn.onclick = () => {
@@ -186,7 +212,17 @@ export function createGameHudScreen(root, actions) {
       leadPct.style.color = leader.color;
       leadPct.textContent = `${leader.territoryPct.toFixed(1)}%`;
     }
-    aliveCountEl.textContent = `${aliveCount}/${list.length} Alive`;
+    if (state.gameMode === 'team') {
+      let t1 = 0;
+      let t2 = 0;
+      list.forEach(p => {
+        if (p.team === 1) t1 += p.territoryPct;
+        else if (p.team === 2) t2 += p.territoryPct;
+      });
+      aliveCountEl.textContent = `🔵 ${t1.toFixed(1)}% vs 🔴 ${t2.toFixed(1)}%`;
+    } else {
+      aliveCountEl.textContent = `${aliveCount}/${list.length} Alive`;
+    }
 
     // Multi-player territory bar & standings strip (only rebuild DOM when values change)
     const standingsKey = sorted.map(p => `${p.sessionId}:${p.territoryPct.toFixed(1)}:${p.alive ? 1 : 0}`).join('|');
@@ -244,24 +280,24 @@ export function createGameHudScreen(root, actions) {
       if (me.doubleUntil > now) addPill(`2X ${((me.doubleUntil - now) / 1000).toFixed(1)}s`, '#22c55e');
       if (me.radarUntil > now) addPill(`📡 ${((me.radarUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
       if (me.zoomOutUntil > now) addPill(`🔭 ${((me.zoomOutUntil - now) / 1000).toFixed(1)}s`, '#0ea5e9');
+      if (me.magnetUntil > now) addPill(`🧲 ${((me.magnetUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
+      if (me.ghostUntil > now) addPill(`👻 ${((me.ghostUntil - now) / 1000).toFixed(1)}s`, '#e2e8f0');
+      if (me.iceFreezeUntil > now) addPill(`❄️ ${((me.iceFreezeUntil - now) / 1000).toFixed(1)}s`, '#38bdf8');
 
       const canTeleport = me.alive && me.hasTeleport && now >= me.teleportCooldownUntil && state.phase === 'playing';
       teleportBtn.classList.toggle('hidden', !canTeleport);
 
       if (!me.alive && state.phase === 'playing') {
-        if (state.gameMode === 'endless' && me.respawnAt > now) {
+        if ((state.gameMode === 'endless' || state.gameMode === 'fun' || state.gameMode === 'team') && me.respawnAt > now) {
           const secLeft = Math.max(0.1, (me.respawnAt - now) / 1000).toFixed(1);
           respawnBanner.textContent = `💀 ELIMINATED — Respawning in ${secLeft}s...`;
           respawnBanner.classList.remove('hidden');
           spectateBar.classList.add('hidden');
-        } else if (state.gameMode === 'win') {
+        } else {
           respawnBanner.classList.add('hidden');
           const specPlayer = spectateTargetId ? state.players.get(spectateTargetId) : null;
           specLabel.textContent = specPlayer ? `💀 SPECTATING: ${specPlayer.name}` : '💀 ELIMINATED — SPECTATING';
           spectateBar.classList.remove('hidden');
-        } else {
-          respawnBanner.classList.add('hidden');
-          spectateBar.classList.add('hidden');
         }
       } else {
         respawnBanner.classList.add('hidden');
@@ -273,7 +309,17 @@ export function createGameHudScreen(root, actions) {
       spectateBar.classList.add('hidden');
     }
 
-    // Draw circular 100x100 minimap using cached territory ImageData (only rebuilds when territoryVersion changes)
+    // Draw circular 100x100 minimap using cached territory ImageData (only rebuilds when territoryVersion or colors change)
+    const mmColorKey = list.map(p => `${p.playerIndex}:${p.color}`).join('|');
+    if (mmColorKey !== lastMmColorKey) {
+      lastMmColorKey = mmColorKey;
+      for (const p of list) {
+        if (p.playerIndex >= 1 && p.playerIndex < MM_COLORS.length && p.color) {
+          MM_COLORS[p.playerIndex] = hexToAbgr(p.color);
+        }
+      }
+      lastMmVersion = -1;
+    }
     const grid = roomManager.territoryGrid;
     const tv = state.territoryVersion || 0;
     if (grid && tv !== lastMmVersion) {

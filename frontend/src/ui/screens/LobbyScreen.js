@@ -32,9 +32,12 @@ export function createLobbyScreen(root, actions) {
       <div id="lobby-mode-box" style="background:rgba(6,9,19,0.72);border:1px solid rgba(168,85,247,0.32);border-radius:18px;padding:9px 12px;display:flex;flex-direction:column;gap:6px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
           <span class="field-label" style="margin:0;">Match Mode</span>
-          <div id="mode-host-controls" class="btn-row" style="gap:6px;width:auto;">
-            <button id="mode-win-btn" type="button" class="chip-btn" style="padding:5px 11px;">🏆 Win Mode</button>
-            <button id="mode-endless-btn" type="button" class="chip-btn" style="padding:5px 11px;">♾️ Endless 100%</button>
+          <div id="mode-host-controls" class="btn-row" style="gap:5px;width:auto;flex-wrap:wrap;justify-content:flex-end;">
+            <button id="mode-win-btn" type="button" class="chip-btn" style="padding:5px 9px;">🏆 Win</button>
+            <button id="mode-endless-btn" type="button" class="chip-btn" style="padding:5px 9px;">♾️ Endless</button>
+            <button id="mode-fun-btn" type="button" class="chip-btn" style="padding:5px 9px;">🔥 Fun</button>
+            <button id="mode-team-btn" type="button" class="chip-btn" style="padding:5px 9px;">🤝 Team</button>
+            <button id="mode-fog-btn" type="button" class="chip-btn hidden" style="padding:5px 9px;">🌑 Fog</button>
           </div>
           <span id="mode-guest-badge" class="badge badge-ready hidden">WIN MODE</span>
         </div>
@@ -88,6 +91,9 @@ export function createLobbyScreen(root, actions) {
   const modeHostControls = el.querySelector('#mode-host-controls');
   const modeWinBtn = el.querySelector('#mode-win-btn');
   const modeEndlessBtn = el.querySelector('#mode-endless-btn');
+  const modeFunBtn = el.querySelector('#mode-fun-btn');
+  const modeTeamBtn = el.querySelector('#mode-team-btn');
+  const modeFogBtn = el.querySelector('#mode-fog-btn');
   const modeGuestBadge = el.querySelector('#mode-guest-badge');
   const modeDesc = el.querySelector('#mode-desc');
 
@@ -98,6 +104,18 @@ export function createLobbyScreen(root, actions) {
   modeEndlessBtn.onclick = () => {
     soundManager.playClick();
     actions.onSelectMode('endless');
+  };
+  modeFunBtn.onclick = () => {
+    soundManager.playClick();
+    actions.onSelectMode('fun');
+  };
+  modeTeamBtn.onclick = () => {
+    soundManager.playClick();
+    actions.onSelectMode('team');
+  };
+  modeFogBtn.onclick = () => {
+    soundManager.playClick();
+    actions.onSelectMode('fog');
   };
 
   let currentCode = '';
@@ -338,18 +356,40 @@ export function createLobbyScreen(root, actions) {
     readyBtn.className = myReady ? 'btn btn-ghost' : 'btn btn-purple';
 
     const amHost = state.hostSessionId === mySessionId;
-    const mode = state.gameMode === 'endless' ? 'endless' : 'win';
+    const validModes = ['win', 'endless', 'fun', 'team', 'fog'];
+    const mode = validModes.includes(state.gameMode) ? state.gameMode : 'win';
     modeHostControls.classList.toggle('hidden', !amHost);
     modeGuestBadge.classList.toggle('hidden', amHost);
-    modeGuestBadge.textContent = mode === 'endless' ? '♾️ ENDLESS 100%' : '🏆 WIN MODE';
+    modeGuestBadge.textContent =
+      mode === 'endless'
+        ? '♾️ ENDLESS 100%'
+        : mode === 'fun'
+          ? '🔥 FUN MODE'
+          : mode === 'team'
+            ? '🤝 TEAM BATTLE'
+            : mode === 'fog'
+              ? '🌑 FOG OF WAR'
+              : '🏆 WIN MODE';
     modeWinBtn.style.background = mode === 'win' ? 'rgba(0, 212, 255, 0.35)' : 'rgba(255, 255, 255, 0.06)';
     modeWinBtn.style.borderColor = mode === 'win' ? '#00d4ff' : 'rgba(148, 163, 184, 0.25)';
     modeEndlessBtn.style.background = mode === 'endless' ? 'rgba(168, 85, 247, 0.38)' : 'rgba(255, 255, 255, 0.06)';
     modeEndlessBtn.style.borderColor = mode === 'endless' ? '#a855f7' : 'rgba(148, 163, 184, 0.25)';
+    modeFunBtn.style.background = mode === 'fun' ? 'rgba(249, 115, 22, 0.38)' : 'rgba(255, 255, 255, 0.06)';
+    modeFunBtn.style.borderColor = mode === 'fun' ? '#f97316' : 'rgba(148, 163, 184, 0.25)';
+    modeTeamBtn.style.background = mode === 'team' ? 'rgba(34, 197, 94, 0.35)' : 'rgba(255, 255, 255, 0.06)';
+    modeTeamBtn.style.borderColor = mode === 'team' ? '#22c55e' : 'rgba(148, 163, 184, 0.25)';
+    modeFogBtn.style.background = mode === 'fog' ? 'rgba(99, 102, 241, 0.38)' : 'rgba(255, 255, 255, 0.06)';
+    modeFogBtn.style.borderColor = mode === 'fog' ? '#6366f1' : 'rgba(148, 163, 184, 0.25)';
     modeDesc.textContent =
       mode === 'endless'
         ? 'First player to reach 100% wins — killed players respawn after 3s at 0%!'
-        : 'Cut all rivals or hold the most territory (or 100%) to win!';
+        : mode === 'fun'
+          ? "Slice a rival's tail to claim everything from the cut point back to their base — front trail vanishes!"
+          : mode === 'team'
+            ? 'Team Alpha 🔵 vs Team Bravo 🔴 — teammates cannot cut each other; highest combined % wins!'
+            : mode === 'fog'
+              ? 'Dark Arena! Only a torchlight circle around your snake is visible — watch out for ambushes!'
+              : 'Cut all rivals or hold the most territory (or 100%) to win!';
 
     const canStart = list.length >= 2;
     lastPlayerNames = list.map(p => p.name);

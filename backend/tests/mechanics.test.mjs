@@ -24,7 +24,7 @@ test('TerritorySystem captures enclosed loop and updates ScoreSystem', () => {
   const territory = new TerritorySystem();
   const scores = new ScoreSystem();
   const state = new GameState();
-  territory.reset();
+  territory.reset([1, 2], false);
 
   const p1 = makePlayer('s1', 1, 'P1', 20 * 20 + 10, 24 * 20 + 10);
   const p2 = makePlayer('s2', 2, 'P2', 79 * 20 + 10, 24 * 20 + 10);
@@ -56,7 +56,7 @@ test('TerritorySystem captures enclosed loop and updates ScoreSystem', () => {
 test('CollisionSystem cuts exposed trail and respects Shield power-up', () => {
   const territory = new TerritorySystem();
   const collision = new CollisionSystem();
-  territory.reset();
+  territory.reset([1, 2], false);
 
   const p1 = makePlayer('s1', 1, 'Attacker', 50 * 20 + 10, 50 * 20 + 10);
   const p2 = makePlayer('s2', 2, 'Victim', 60 * 20 + 10, 50 * 20 + 10);
@@ -89,7 +89,7 @@ test('CollisionSystem cuts exposed trail and respects Shield power-up', () => {
 
 test('Swallowing opponent entire base reduces opponent cells to 0 while opponent roams outside', () => {
   const territory = new TerritorySystem();
-  territory.reset([1, 2]);
+  territory.reset([1, 2], false);
 
   const p1 = makePlayer('s1', 1, 'SwallowerA', 20 * 20 + 10, 24 * 20 + 10);
   const p2 = makePlayer('s2', 2, 'VictimB', 50 * 20 + 10, 50 * 20 + 10);

@@ -1,4 +1,5 @@
 import { PlayerState, TrailPoint } from '../schemas/PlayerState';
+import { ArenaShapeParams, isGridCellInArena, parseArenaParams } from './ArenaShape';
 import { CELL_SIZE, GRID_SIZE } from './MovementSystem';
 
 export interface CaptureResult {
@@ -14,18 +15,23 @@ export class TerritorySystem {
   public readonly totalCells = GRID_SIZE * GRID_SIZE;
   public readonly grid = new Uint8Array(GRID_SIZE * GRID_SIZE);
   public readonly validMask = new Uint8Array(GRID_SIZE * GRID_SIZE);
-  public readonly validCellCount: number;
+  public validCellCount: number = 0;
+  private arenaShape = 'circle';
+  private arenaParams: ArenaShapeParams = parseArenaParams('circle');
   private trailCells = new Map<string, Array<{ gx: number; gy: number }>>();
 
   constructor() {
+    this.setArenaShape('circle');
+  }
+
+  setArenaShape(shape: string, paramsJson?: string): void {
+    this.arenaShape = shape || 'circle';
+    this.arenaParams = parseArenaParams(this.arenaShape, paramsJson);
+    this.validMask.fill(0);
     let valid = 0;
-    const c = (GRID_SIZE - 1) * 0.5;
-    const rSq = 48.5 * 48.5;
     for (let gy = 0; gy < GRID_SIZE; gy++) {
       for (let gx = 0; gx < GRID_SIZE; gx++) {
-        const dx = gx - c;
-        const dy = gy - c;
-        if (dx * dx + dy * dy <= rSq) {
+        if (isGridCellInArena(gx, gy, this.arenaShape, this.arenaParams)) {
           this.validMask[gy * GRID_SIZE + gx] = 1;
           valid++;
         }
@@ -41,13 +47,47 @@ export class TerritorySystem {
     { gx: 20, gy: 75, angle: -0.4 },
     { gx: 50, gy: 50, angle: -Math.PI / 2 }
   ];
+  private spawnStarts = new Map<number, { gx: number; gy: number; angle: number }>();
 
-  reset(activeIndices: number[] = [1, 2]): void {
+  reset(activeIndices: number[] = [1, 2], randomize = true): void {
     this.grid.fill(0);
     this.trailCells.clear();
+    this.spawnStarts.clear();
+    const c = (GRID_SIZE - 1) * 0.5;
+    const placed: Array<{ gx: number; gy: number }> = [];
+
     for (const idx of activeIndices) {
-      const sp = this.spawnCenters[(idx - 1) % this.spawnCenters.length];
-      if (sp) this.paintBlock(sp.gx, sp.gy, 3, idx);
+      let chosen: { gx: number; gy: number } | null = null;
+      if (randomize) {
+        let bestDist = -1;
+        for (let attempt = 0; attempt < 80; attempt++) {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 10 + Math.sqrt(Math.random()) * 28;
+          const gx = Math.round(c + Math.cos(ang) * rad);
+          const gy = Math.round(c + Math.sin(ang) * rad);
+          if (!this.isCircleCompletelyEmpty(gx, gy, 3)) continue;
+
+          let minSep = placed.length === 0 ? 50 : Infinity;
+          for (const p of placed) {
+            minSep = Math.min(minSep, Math.hypot(p.gx - gx, p.gy - gy));
+          }
+          if (minSep > bestDist) {
+            bestDist = minSep;
+            chosen = { gx, gy };
+            if (minSep >= 24) break;
+          }
+        }
+      }
+
+      const fallback = this.spawnCenters[(idx - 1) % this.spawnCenters.length]!;
+      const finalSpot = chosen || { gx: fallback.gx, gy: fallback.gy };
+      placed.push(finalSpot);
+      this.paintBlock(finalSpot.gx, finalSpot.gy, 3, idx);
+      this.spawnStarts.set(idx, {
+        gx: finalSpot.gx,
+        gy: finalSpot.gy,
+        angle: Math.atan2(c - finalSpot.gy, c - finalSpot.gx)
+      });
     }
   }
 
@@ -76,12 +116,27 @@ export class TerritorySystem {
   }
 
   getStartPosition(playerIndex: number): { x: number; y: number; angle: number } {
-    const sp = this.spawnCenters[(playerIndex - 1) % this.spawnCenters.length] || this.spawnCenters[0]!;
+    const sp = this.spawnStarts.get(playerIndex) || this.spawnCenters[(playerIndex - 1) % this.spawnCenters.length] || this.spawnCenters[0]!;
     return {
       x: sp.gx * CELL_SIZE + CELL_SIZE * 0.5,
       y: sp.gy * CELL_SIZE + CELL_SIZE * 0.5,
       angle: sp.angle
     };
+  }
+
+  private isCircleCompletelyEmpty(cx: number, cy: number, radius: number): boolean {
+    const rSq = (radius + 0.5) * (radius + 0.5);
+    for (let dy = -radius; dy <= radius; dy++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        if (dx * dx + dy * dy > rSq) continue;
+        const gx = cx + dx;
+        const gy = cy + dy;
+        if (gx < 1 || gy < 1 || gx >= this.width - 1 || gy >= this.height - 1) return false;
+        const idx = gy * this.width + gx;
+        if (!this.validMask[idx] || this.grid[idx] !== 0) return false;
+      }
+    }
+    return true;
   }
 
   clearPlayerTerritory(ownerIndex: number): number[] {
@@ -96,72 +151,142 @@ export class TerritorySystem {
   }
 
   /**
-   * Finds an empty circular area far from alive players and existing territory for Endless respawn.
+   * Transfers all territory and the trail segment from the cut point back to the opponent's base (Fun Mode).
+   * Front trail points between cut point and opponent's face disappear instead of converting.
    */
-  spawnAtEmptyArea(ownerIndex: number, alivePlayers: PlayerState[]): { x: number; y: number; angle: number; cells: number[] } {
-    let bestGx = 50;
-    let bestGy = 50;
-    let bestScore = -1;
+  transferPlayerTerritory(
+    fromOwnerIndex: number,
+    toOwnerIndex: number,
+    loser?: PlayerState,
+    cutX?: number,
+    cutY?: number
+  ): number[] {
+    const transferred: number[] = [];
+    for (let i = 0; i < this.totalCells; i++) {
+      if (this.grid[i] === fromOwnerIndex) {
+        this.grid[i] = toOwnerIndex;
+        transferred.push(i);
+      }
+    }
+    if (loser) {
+      const cells = this.trailCells.get(loser.sessionId);
+      if (cells && cells.length > 0) {
+        let cutIdx = cells.length - 1;
+        if (typeof cutX === 'number' && typeof cutY === 'number') {
+          const { gx, gy } = this.worldToGrid(cutX, cutY);
+          let bestDist = Infinity;
+          for (let i = 0; i < cells.length; i++) {
+            const d = (cells[i]!.gx - gx) ** 2 + (cells[i]!.gy - gy) ** 2;
+            if (d < bestDist) {
+              bestDist = d;
+              cutIdx = i;
+            }
+          }
+        }
+        // cells[0] is at the base (9), cells[cutIdx] is the cut point (4); cells[cutIdx+1..] (1..3) vanish
+        for (let i = 0; i <= cutIdx; i++) {
+          const c = cells[i]!;
+          const idx = c.gy * this.width + c.gx;
+          if (this.validMask[idx] && this.grid[idx] !== toOwnerIndex) {
+            this.grid[idx] = toOwnerIndex;
+            transferred.push(idx);
+          }
+        }
+      }
+    }
+    return transferred;
+  }
+
+  /**
+   * Finds a strictly empty circular area far from alive players; returns canSpawn=false if none exists.
+   */
+  spawnAtEmptyArea(
+    ownerIndex: number,
+    alivePlayers: PlayerState[]
+  ): { canSpawn: boolean; x: number; y: number; angle: number; cells: number[] } {
     const c = (GRID_SIZE - 1) * 0.5;
+    for (const radius of [3, 2]) {
+      let bestGx = -1;
+      let bestGy = -1;
+      let bestScore = -1;
 
-    for (let attempt = 0; attempt < 60; attempt++) {
-      const ang = Math.random() * Math.PI * 2;
-      const rad = Math.sqrt(Math.random()) * 38;
-      const gx = Math.round(c + Math.cos(ang) * rad);
-      const gy = Math.round(c + Math.sin(ang) * rad);
-      const idx = gy * this.width + gx;
-      if (gx < 5 || gy < 5 || gx >= this.width - 5 || gy >= this.height - 5 || !this.validMask[idx]) continue;
+      const scoreCandidate = (gx: number, gy: number) => {
+        if (!this.isCircleCompletelyEmpty(gx, gy, radius)) return;
+        let minD = alivePlayers.length === 0 ? 40 : Infinity;
+        for (const p of alivePlayers) {
+          const pg = this.worldToGrid(p.x, p.y);
+          minD = Math.min(minD, Math.hypot(pg.gx - gx, pg.gy - gy));
+        }
+        if (minD > bestScore) {
+          bestScore = minD;
+          bestGx = gx;
+          bestGy = gy;
+        }
+      };
 
-      let score = 0;
-      if (this.grid[idx] === 0) score += 500;
-      for (const p of alivePlayers) {
-        const pg = this.worldToGrid(p.x, p.y);
-        const d = Math.hypot(pg.gx - gx, pg.gy - gy);
-        score += Math.min(40, d) * 10;
+      for (let attempt = 0; attempt < 90; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * 40;
+        scoreCandidate(Math.round(c + Math.cos(ang) * rad), Math.round(c + Math.sin(ang) * rad));
       }
-      // Prefer empty 7x7 neighborhood
-      let emptyCount = 0;
-      for (let dy = -3; dy <= 3; dy++) {
-        for (let dx = -3; dx <= 3; dx++) {
-          if (this.grid[(gy + dy) * this.width + (gx + dx)] === 0) emptyCount++;
+
+      if (bestGx === -1) {
+        for (let gy = 4; gy < this.height - 4; gy += 3) {
+          for (let gx = 4; gx < this.width - 4; gx += 3) {
+            scoreCandidate(gx, gy);
+          }
         }
       }
-      score += emptyCount * 8;
 
-      if (score > bestScore) {
-        bestScore = score;
-        bestGx = gx;
-        bestGy = gy;
+      if (bestGx !== -1) {
+        const cells: number[] = [];
+        const rSq = (radius + 0.5) * (radius + 0.5);
+        for (let dy = -radius; dy <= radius; dy++) {
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (dx * dx + dy * dy > rSq) continue;
+            const gx = bestGx + dx;
+            const gy = bestGy + dy;
+            const idx = gy * this.width + gx;
+            if (gx >= 0 && gx < this.width && gy >= 0 && gy < this.height && this.validMask[idx]) {
+              this.grid[idx] = ownerIndex;
+              cells.push(idx);
+            }
+          }
+        }
+        const angle = Math.atan2(c - bestGy, c - bestGx);
+        return {
+          canSpawn: true,
+          x: bestGx * CELL_SIZE + CELL_SIZE * 0.5,
+          y: bestGy * CELL_SIZE + CELL_SIZE * 0.5,
+          angle,
+          cells
+        };
       }
     }
 
-    const cells: number[] = [];
-    const rSq = 3.5 * 3.5;
-    for (let dy = -3; dy <= 3; dy++) {
-      for (let dx = -3; dx <= 3; dx++) {
-        if (dx * dx + dy * dy > rSq) continue;
-        const gx = bestGx + dx;
-        const gy = bestGy + dy;
-        const idx = gy * this.width + gx;
-        if (gx >= 0 && gx < this.width && gy >= 0 && gy < this.height && this.validMask[idx]) {
-          this.grid[idx] = ownerIndex;
-          cells.push(idx);
-        }
-      }
-    }
-
-    const angle = Math.atan2(c - bestGy, c - bestGx);
-    return {
-      x: bestGx * CELL_SIZE + CELL_SIZE * 0.5,
-      y: bestGy * CELL_SIZE + CELL_SIZE * 0.5,
-      angle,
-      cells
-    };
+    return { canSpawn: false, x: 0, y: 0, angle: 0, cells: [] };
   }
 
   worldToGrid(x: number, y: number): { gx: number; gy: number } {
-    const gx = Math.max(0, Math.min(this.width - 1, Math.floor(x / CELL_SIZE)));
-    const gy = Math.max(0, Math.min(this.height - 1, Math.floor(y / CELL_SIZE)));
+    let gx = Math.max(0, Math.min(this.width - 1, Math.floor(x / CELL_SIZE)));
+    let gy = Math.max(0, Math.min(this.height - 1, Math.floor(y / CELL_SIZE)));
+    if (!this.validMask[gy * this.width + gx]) {
+      const c = (this.width - 1) * 0.5;
+      const dx = gx - c;
+      const dy = gy - c;
+      const d = Math.hypot(dx, dy);
+      if (d > 0) {
+        for (let step = 1; step <= 4; step++) {
+          const sx = Math.max(0, Math.min(this.width - 1, Math.round(c + (dx / d) * Math.max(0, d - step))));
+          const sy = Math.max(0, Math.min(this.height - 1, Math.round(c + (dy / d) * Math.max(0, d - step))));
+          if (this.validMask[sy * this.width + sx]) {
+            gx = sx;
+            gy = sy;
+            break;
+          }
+        }
+      }
+    }
     return { gx, gy };
   }
 
@@ -221,6 +346,16 @@ export class TerritorySystem {
     return rle;
   }
 
+  private getAlliedIndices(player: PlayerState, allPlayers: PlayerState[]): Set<number> {
+    const allied = new Set<number>([player.playerIndex]);
+    if (player.team > 0) {
+      for (const p of allPlayers) {
+        if (p.team === player.team) allied.add(p.playerIndex);
+      }
+    }
+    return allied;
+  }
+
   /**
    * Advances smooth visual trail + 4-connected grid trail, or triggers capture on return.
    */
@@ -232,9 +367,10 @@ export class TerritorySystem {
   ): CaptureResult | null {
     const idx = gy * this.width + gx;
     const owner = this.grid[idx];
+    const allied = this.getAlliedIndices(player, allPlayers);
     let cellsList = this.trailCells.get(player.sessionId);
 
-    if (owner !== player.playerIndex) {
+    if (!allied.has(owner)) {
       // 1. Update smooth world-space trail (no grid staircase!)
       const sx = Math.round(player.x);
       const sy = Math.round(player.y);
@@ -283,7 +419,7 @@ export class TerritorySystem {
       if (!tp) continue;
       const tIdx = tp.gy * this.width + tp.gx;
       const prev = this.grid[tIdx];
-      if (prev !== player.playerIndex) {
+      if (!allied.has(prev)) {
         if (prev > 0) touchedOwners.add(prev);
         this.grid[tIdx] = player.playerIndex;
         capturedCells.push(tIdx);
@@ -306,10 +442,10 @@ export class TerritorySystem {
       const lx = cur % pw;
       const ly = (cur - lx) / pw;
 
-      if (lx > 0) this.tryEnqueueOutside(cur - 1, lx - 1, ly, player.playerIndex, visited, queue, () => tail++);
-      if (lx < pw - 1) this.tryEnqueueOutside(cur + 1, lx + 1, ly, player.playerIndex, visited, queue, () => tail++);
-      if (ly > 0) this.tryEnqueueOutside(cur - pw, lx, ly - 1, player.playerIndex, visited, queue, () => tail++);
-      if (ly < ph - 1) this.tryEnqueueOutside(cur + pw, lx, ly + 1, player.playerIndex, visited, queue, () => tail++);
+      if (lx > 0) this.tryEnqueueOutside(cur - 1, lx - 1, ly, allied, visited, queue, () => tail++);
+      if (lx < pw - 1) this.tryEnqueueOutside(cur + 1, lx + 1, ly, allied, visited, queue, () => tail++);
+      if (ly > 0) this.tryEnqueueOutside(cur - pw, lx, ly - 1, allied, visited, queue, () => tail++);
+      if (ly < ph - 1) this.tryEnqueueOutside(cur + pw, lx, ly + 1, allied, visited, queue, () => tail++);
     }
 
     for (let cy = 0; cy < this.height; cy++) {
@@ -319,7 +455,7 @@ export class TerritorySystem {
           const gIdx = cy * this.width + cx;
           if (!this.validMask[gIdx]) continue;
           const prev = this.grid[gIdx];
-          if (prev !== player.playerIndex) {
+          if (!allied.has(prev)) {
             if (prev > 0) touchedOwners.add(prev);
             this.grid[gIdx] = player.playerIndex;
             capturedCells.push(gIdx);
@@ -329,6 +465,30 @@ export class TerritorySystem {
     }
 
     this.clearPlayerTrail(player);
+
+    // Magnet power-up: expand captured cells outward by a 1-cell magnetic halo
+    if (player.magnetUntil > Date.now() && capturedCells.length > 0) {
+      const baseSnap = capturedCells.slice();
+      for (const cIdx of baseSnap) {
+        const cx = cIdx % this.width;
+        const cy = (cIdx - cx) / this.width;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= this.width || ny >= this.height) continue;
+            const nIdx = ny * this.width + nx;
+            if (!this.validMask[nIdx]) continue;
+            const prev = this.grid[nIdx];
+            if (!allied.has(prev)) {
+              if (prev > 0) touchedOwners.add(prev);
+              this.grid[nIdx] = player.playerIndex;
+              capturedCells.push(nIdx);
+            }
+          }
+        }
+      }
+    }
 
     // If any enemy territory was split, keep only the component connected to that enemy's body/trail
     const clearedOpponentCells: number[] = [];
@@ -352,7 +512,7 @@ export class TerritorySystem {
     lIdx: number,
     lx: number,
     ly: number,
-    ownerIndex: number,
+    allied: Set<number>,
     visited: Uint8Array,
     queue: Int32Array,
     nextTail: () => number
@@ -361,7 +521,7 @@ export class TerritorySystem {
     const gx = lx - 1;
     const gy = ly - 1;
     if (gx >= 0 && gx < this.width && gy >= 0 && gy < this.height) {
-      if (this.grid[gy * this.width + gx] === ownerIndex) return;
+      if (allied.has(this.grid[gy * this.width + gx])) return;
     }
     visited[lIdx] = 1;
     queue[nextTail()] = lIdx;

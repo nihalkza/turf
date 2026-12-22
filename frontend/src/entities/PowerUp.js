@@ -5,7 +5,10 @@ const POWERUP_META = {
   DOUBLE_CAPTURE: { color: 0x22c55e, icon: '2X' },
   RADAR: { color: 0xf43f5e, icon: '📡' },
   ZOOM_OUT: { color: 0x0ea5e9, icon: '🔭' },
-  AREA_BLAST: { color: 0xf97316, icon: '💥' }
+  AREA_BLAST: { color: 0xf97316, icon: '💥' },
+  MAGNET: { color: 0xf43f5e, icon: '🧲' },
+  GHOST: { color: 0xe2e8f0, icon: '👻' },
+  FREEZE: { color: 0x38bdf8, icon: '❄️' }
 };
 
 export class PowerUpEntity {

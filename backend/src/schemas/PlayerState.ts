@@ -7,7 +7,8 @@ export class TrailPoint extends Schema {
 
 export class PlayerState extends Schema {
   @type('string') sessionId: string = '';
-  @type('uint8') playerIndex: number = 1; // 1..5
+  @type('uint8') playerIndex: number = 1; // 1..6
+  @type('uint8') team: number = 0; // 0 = FFA, 1 = Alpha, 2 = Bravo
   @type('string') name: string = 'Player';
   @type('string') color: string = '#00d4ff';
 
@@ -34,6 +35,9 @@ export class PlayerState extends Schema {
   @type('float64') radarUntil: number = 0;
   @type('float64') zoomOutUntil: number = 0;
   @type('float64') freezeUntil: number = 0;
+  @type('float64') magnetUntil: number = 0;
+  @type('float64') ghostUntil: number = 0;
+  @type('float64') iceFreezeUntil: number = 0;
   @type('boolean') hasTeleport: boolean = false;
   @type('float64') teleportCooldownUntil: number = 0;
   @type('float64') respawnAt: number = 0;
