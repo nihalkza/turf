@@ -802,7 +802,7 @@ export class OfflineMatchEngine {
     const brain = this.botBrains.get(bot.sessionId);
     if (!brain || now < brain.nextThinkAt) return;
     const isPro = brain.level >= 8;
-    brain.nextThinkAt = now + (isPro ? 75 + Math.random() * 40 : 150 + Math.random() * 80);
+    brain.nextThinkAt = now + (isPro ? 220 + Math.random() * 90 : 280 + Math.random() * 120);
 
     const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.x / CELL_SIZE)));
     const gy = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(bot.y / CELL_SIZE)));
@@ -908,17 +908,17 @@ export class OfflineMatchEngine {
       return;
     }
 
-    // 6. Normal loop carving (Builder prefers steady safe loops)
+    // 6. Normal loop carving (smooth, natural human-like curves)
     if (onHome) {
-      brain.returnAt = now + (personality === 'builder' ? 1750 : 2200) + Math.random() * 1100;
+      brain.returnAt = now + (personality === 'builder' ? 1900 : 2400) + Math.random() * 1200;
       if (now >= brain.turnAt) {
-        brain.turnAt = now + 700 + Math.random() * 900;
-        brain.desiredAngle = normalizeAngle(bot.angle + (Math.random() - 0.5) * 1.8);
+        brain.turnAt = now + 1100 + Math.random() * 900;
+        brain.desiredAngle = normalizeAngle(bot.angle + (Math.random() - 0.5) * 1.1);
       }
     } else if (now >= brain.turnAt) {
-      brain.turnAt = now + 550 + Math.random() * 650;
+      brain.turnAt = now + 950 + Math.random() * 850;
       const sign = Math.random() < 0.5 ? 1 : -1;
-      brain.desiredAngle = normalizeAngle(bot.angle + sign * (0.9 + Math.random() * 0.65));
+      brain.desiredAngle = normalizeAngle(bot.angle + sign * (0.7 + Math.random() * 0.55));
     }
 
     this.targetAngles.set(bot.sessionId, brain.desiredAngle);
@@ -976,7 +976,14 @@ export class OfflineMatchEngine {
 
     const target = this.targetAngles.get(player.sessionId);
     if (target !== undefined) {
-      player.angle = normalizeAngle(target);
+      if (player.isBot) {
+        // Bots steer smoothly like a real joystick instead of instant 1-frame 180° snaps
+        const diff = normalizeAngle(target - player.angle);
+        const maxTurn = 6.5 * dt;
+        player.angle = Math.abs(diff) <= maxTurn ? normalizeAngle(target) : normalizeAngle(player.angle + Math.sign(diff) * maxTurn);
+      } else {
+        player.angle = normalizeAngle(target);
+      }
     }
     player.dirX = Math.cos(player.angle);
     player.dirY = Math.sin(player.angle);

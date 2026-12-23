@@ -875,13 +875,13 @@ input {
 }
 
 .minimap-box {
-  width: 90px;
-  height: 90px;
-  border-radius: 50%;
-  border: 2px solid rgba(0, 212, 255, 0.55);
-  background: rgba(6, 9, 19, 0.86);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 16px rgba(0, 212, 255, 0.2);
-  overflow: hidden;
+  width: 96px;
+  height: 96px;
+  border-radius: 12px;
+  border: none;
+  background: transparent;
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65));
+  overflow: visible;
   pointer-events: none;
   flex-shrink: 0;
 }
@@ -1243,8 +1243,8 @@ input {
 
 .offline-mode-tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
 }
 
 .off-mode-tab {

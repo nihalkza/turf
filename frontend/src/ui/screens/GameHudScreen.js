@@ -1,3 +1,4 @@
+import { getArenaBoundaryPoints, parseArenaParams } from '../../game/ArenaShape.js';
 import { roomManager } from '../../multiplayer/RoomManager.js';
 import { soundManager } from '../../systems/SoundManager.js';
 
@@ -123,6 +124,8 @@ export function createGameHudScreen(root, actions) {
   MM_COLORS[0] = 0xff20110b;
   let lastMmVersion = -1;
   let lastMmColorKey = '';
+  let lastMmShapeKey = '';
+  let mmBoundaryPts = null;
   let lastStandingsKey = '';
   const tugBar = el.querySelector('#tug-bar');
   const standingsStrip = el.querySelector('#standings-strip');
@@ -330,10 +333,35 @@ export function createGameHudScreen(root, actions) {
       mmBufCtx.putImageData(mmImgData, 0, 0);
     }
 
+    const shape = state.arenaShape || 'circle';
+    const paramsJson = state.arenaParams || '';
+    const shapeKey = `${shape}|${paramsJson}`;
+    if (shapeKey !== lastMmShapeKey) {
+      lastMmShapeKey = shapeKey;
+      if (shape === 'circle') {
+        mmBoundaryPts = null;
+      } else {
+        const parsed = parseArenaParams(shape, paramsJson);
+        mmBoundaryPts = getArenaBoundaryPoints(shape, parsed, 100, 1, 1.2, 120);
+      }
+    }
+
+    const traceMinimapBoundary = () => {
+      mmCtx.beginPath();
+      if (!mmBoundaryPts || mmBoundaryPts.length === 0) {
+        mmCtx.arc(50, 50, 48.2, 0, Math.PI * 2);
+      } else {
+        mmCtx.moveTo(mmBoundaryPts[0].x, mmBoundaryPts[0].y);
+        for (let i = 1; i < mmBoundaryPts.length; i++) {
+          mmCtx.lineTo(mmBoundaryPts[i].x, mmBoundaryPts[i].y);
+        }
+        mmCtx.closePath();
+      }
+    };
+
     mmCtx.clearRect(0, 0, 100, 100);
     mmCtx.save();
-    mmCtx.beginPath();
-    mmCtx.arc(50, 50, 49, 0, Math.PI * 2);
+    traceMinimapBoundary();
     mmCtx.clip();
     mmCtx.drawImage(mmBuf, 0, 0);
     if (state.powerUps) {
@@ -357,6 +385,12 @@ export function createGameHudScreen(root, actions) {
       mmCtx.fill();
     });
     mmCtx.restore();
+
+    // Crisp neon border matching the exact arena shape
+    traceMinimapBoundary();
+    mmCtx.lineWidth = 2.5;
+    mmCtx.strokeStyle = 'rgba(0, 212, 255, 0.78)';
+    mmCtx.stroke();
   };
 
   const setConnectionStatus = status => {
