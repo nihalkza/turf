@@ -71,11 +71,12 @@ export function createGameHudScreen(root, actions) {
     </div>
     <div id="countdown-banner" class="countdown-banner hidden">3</div>
 
+    <div class="minimap-box minimap-top-right">
+      <canvas id="hud-minimap" width="140" height="140"></canvas>
+    </div>
+
     <div class="hud-bottom">
       <div style="display:flex;align-items:flex-end;gap:10px;">
-        <div class="minimap-box">
-          <canvas id="hud-minimap" width="100" height="100"></canvas>
-        </div>
         <div id="powerup-bar" class="powerup-bar"></div>
       </div>
       <div class="hud-actions">
@@ -106,14 +107,16 @@ export function createGameHudScreen(root, actions) {
   const mmCanvas = el.querySelector('#hud-minimap');
   const mmCtx = mmCanvas.getContext('2d');
   const mmBuf = document.createElement('canvas');
-  mmBuf.width = 100;
-  mmBuf.height = 100;
+  mmBuf.width = 140;
+  mmBuf.height = 140;
   const mmBufCtx = mmBuf.getContext('2d');
-  const mmImgData = mmBufCtx.createImageData(100, 100);
+  const mmImgData = mmBufCtx.createImageData(140, 140);
   const mmPixels = new Uint32Array(mmImgData.data.buffer);
+  const getNeutralMmColor = () =>
+    (localStorage.getItem('tt_theme') || 'light') === 'light' ? 0xfff0e8e2 : 0xff20110b;
   // ABGR little-endian packed colors for fast single-pass minimap buffer writes
   const MM_COLORS = new Uint32Array([
-    0xffe0120b, // 0: #0b12e0? wait -> #0b1120 -> R=0b, G=11, B=20, A=ff => 0xff20110b
+    getNeutralMmColor(),
     0xffcca800, // 1: #00a8cc -> R=00, G=a8, B=cc, A=ff => 0xffcca800
     0xffea3393, // 2: #9333ea -> R=93, G=33, B=ea, A=ff => 0xffea3393
     0xff4aa316, // 3: #16a34a -> R=16, G=a3, B=4a, A=ff => 0xff4aa316
@@ -121,7 +124,7 @@ export function createGameHudScreen(root, actions) {
     0xff481de1, // 5: #e11d48 -> R=e1, G=1d, B=48, A=ff => 0xff481de1
     0xfff8bd38  // 6: #38bdf8
   ]);
-  MM_COLORS[0] = 0xff20110b;
+  MM_COLORS[0] = getNeutralMmColor();
   let lastMmVersion = -1;
   let lastMmColorKey = '';
   let lastMmShapeKey = '';
@@ -157,9 +160,8 @@ export function createGameHudScreen(root, actions) {
     SHIELD: '🛡️ SHIELD — Blocks 1 trail cut (5s)',
     TELEPORT: '🌀 TELEPORT — Tap button to warp home safely',
     DOUBLE_CAPTURE: '2X DOUBLE — 2x capture points (8s)',
-    RADAR: '📡 RADAR — Tracks all rivals (6s)',
     ZOOM_OUT: '🔭 ZOOM OUT — Wide arena view (8s)',
-    AREA_BLAST: '💥 4x4 BLAST — Expands circular turf!',
+    AREA_BLAST: '💥 6x6 BLAST — Expands 6x6 turf & eliminates rivals inside!',
     MAGNET: '🧲 MAGNET — Pulls power-ups & widens capture (8s)',
     GHOST: '👻 GHOST — Invulnerable trail phase (5s)',
     FREEZE: '❄️ FREEZE BOMB — Freezes all rivals (3s)'
@@ -281,10 +283,9 @@ export function createGameHudScreen(root, actions) {
       if (me.speedUntil > now) addPill(`⚡ ${((me.speedUntil - now) / 1000).toFixed(1)}s`, '#facc15');
       if (me.shieldUntil > now) addPill(`🛡️ ${((me.shieldUntil - now) / 1000).toFixed(1)}s`, '#38bdf8');
       if (me.doubleUntil > now) addPill(`2X ${((me.doubleUntil - now) / 1000).toFixed(1)}s`, '#22c55e');
-      if (me.radarUntil > now) addPill(`📡 ${((me.radarUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
       if (me.zoomOutUntil > now) addPill(`🔭 ${((me.zoomOutUntil - now) / 1000).toFixed(1)}s`, '#0ea5e9');
       if (me.magnetUntil > now) addPill(`🧲 ${((me.magnetUntil - now) / 1000).toFixed(1)}s`, '#f43f5e');
-      if (me.ghostUntil > now) addPill(`👻 ${((me.ghostUntil - now) / 1000).toFixed(1)}s`, '#e2e8f0');
+      if (me.ghostUntil > now) addPill(`👻 ${((me.ghostUntil - now) / 1000).toFixed(1)}s`, '#64748b');
       if (me.iceFreezeUntil > now) addPill(`❄️ ${((me.iceFreezeUntil - now) / 1000).toFixed(1)}s`, '#38bdf8');
 
       const canTeleport = me.alive && me.hasTeleport && now >= me.teleportCooldownUntil && state.phase === 'playing';
@@ -312,8 +313,9 @@ export function createGameHudScreen(root, actions) {
       spectateBar.classList.add('hidden');
     }
 
-    // Draw circular 100x100 minimap using cached territory ImageData (only rebuilds when territoryVersion or colors change)
-    const mmColorKey = list.map(p => `${p.playerIndex}:${p.color}`).join('|');
+    // Draw 140x140 minimap using cached territory ImageData (only rebuilds when territoryVersion or colors change)
+    MM_COLORS[0] = getNeutralMmColor();
+    const mmColorKey = list.map(p => `${p.playerIndex}:${p.color}`).join('|') + `|${MM_COLORS[0]}`;
     if (mmColorKey !== lastMmColorKey) {
       lastMmColorKey = mmColorKey;
       for (const p of list) {
@@ -327,7 +329,8 @@ export function createGameHudScreen(root, actions) {
     const tv = state.territoryVersion || 0;
     if (grid && tv !== lastMmVersion) {
       lastMmVersion = tv;
-      for (let i = 0; i < 10000; i++) {
+      const len = Math.min(19600, grid.length);
+      for (let i = 0; i < len; i++) {
         mmPixels[i] = MM_COLORS[grid[i]] || MM_COLORS[0];
       }
       mmBufCtx.putImageData(mmImgData, 0, 0);
@@ -342,14 +345,14 @@ export function createGameHudScreen(root, actions) {
         mmBoundaryPts = null;
       } else {
         const parsed = parseArenaParams(shape, paramsJson);
-        mmBoundaryPts = getArenaBoundaryPoints(shape, parsed, 100, 1, 1.2, 120);
+        mmBoundaryPts = getArenaBoundaryPoints(shape, parsed, 140, 1, 1.5, 120);
       }
     }
 
     const traceMinimapBoundary = () => {
       mmCtx.beginPath();
       if (!mmBoundaryPts || mmBoundaryPts.length === 0) {
-        mmCtx.arc(50, 50, 48.2, 0, Math.PI * 2);
+        mmCtx.arc(70, 70, 67.5, 0, Math.PI * 2);
       } else {
         mmCtx.moveTo(mmBoundaryPts[0].x, mmBoundaryPts[0].y);
         for (let i = 1; i < mmBoundaryPts.length; i++) {
@@ -359,7 +362,7 @@ export function createGameHudScreen(root, actions) {
       }
     };
 
-    mmCtx.clearRect(0, 0, 100, 100);
+    mmCtx.clearRect(0, 0, 140, 140);
     mmCtx.save();
     traceMinimapBoundary();
     mmCtx.clip();
@@ -373,23 +376,23 @@ export function createGameHudScreen(root, actions) {
     }
     state.players.forEach(p => {
       if (!p.alive) return;
-      const px = Math.max(2, Math.min(97, p.x / 20));
-      const py = Math.max(2, Math.min(97, p.y / 20));
+      const px = Math.max(3, Math.min(136, p.x / 20));
+      const py = Math.max(3, Math.min(136, p.y / 20));
       mmCtx.fillStyle = '#ffffff';
       mmCtx.beginPath();
-      mmCtx.arc(px, py, 3.2, 0, Math.PI * 2);
+      mmCtx.arc(px, py, 3.8, 0, Math.PI * 2);
       mmCtx.fill();
       mmCtx.fillStyle = p.color || '#00d4ff';
       mmCtx.beginPath();
-      mmCtx.arc(px, py, 2.2, 0, Math.PI * 2);
+      mmCtx.arc(px, py, 2.5, 0, Math.PI * 2);
       mmCtx.fill();
     });
     mmCtx.restore();
 
-    // Crisp neon border matching the exact arena shape
+    // Crisp border matching the exact arena shape
     traceMinimapBoundary();
-    mmCtx.lineWidth = 2.5;
-    mmCtx.strokeStyle = 'rgba(0, 212, 255, 0.78)';
+    mmCtx.lineWidth = 2.8;
+    mmCtx.strokeStyle = (localStorage.getItem('tt_theme') || 'light') === 'light' ? 'rgba(2, 132, 199, 0.85)' : 'rgba(0, 212, 255, 0.78)';
     mmCtx.stroke();
   };
 

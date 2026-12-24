@@ -15,7 +15,7 @@ const POWER_META = {
   DOUBLE_CAPTURE: { label: '2X DOUBLE', color: 0x22c55e, duration: 8000 },
   RADAR: { label: '📡 RADAR', color: 0xf43f5e, duration: 6000 },
   ZOOM_OUT: { label: '🔭 ZOOM OUT', color: 0x0ea5e9, duration: 8000 },
-  AREA_BLAST: { label: '💥 4x4 BLAST', color: 0xf97316, duration: 1020 },
+  AREA_BLAST: { label: '💥 6x6 BLAST', color: 0xf97316, duration: 1020 },
   MAGNET: { label: '🧲 MAGNET', color: 0xf43f5e, duration: 8000 },
   GHOST: { label: '👻 GHOST', color: 0xe2e8f0, duration: 5000 },
   ICE_FREEZE: { label: '❄️ FROZEN', color: 0x38bdf8, duration: 3000 }
@@ -83,18 +83,24 @@ export class PlayerEntity {
 
     this.faceGroup.add([this.tongueGfx, this.headSprite, this.leftEye, this.rightEye, this.leftPupil, this.rightPupil]);
 
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
     this.label = scene.add
       .text(0, -34, playerState.name, {
         fontFamily: 'Inter, sans-serif',
         fontSize: '18px',
         fontStyle: 'bold',
-        color: '#f8fafc',
-        stroke: '#060913',
+        color: isLight ? '#0f172a' : '#f8fafc',
+        stroke: isLight ? '#ffffff' : '#060913',
         strokeThickness: 5
       })
       .setOrigin(0.5);
 
-    this.container.add([this.faceGroup, this.label]);
+    this.crownLabel = scene.add
+      .text(0, -56, '👑', { fontSize: '20px' })
+      .setOrigin(0.5)
+      .setVisible(false);
+
+    this.container.add([this.faceGroup, this.label, this.crownLabel]);
   }
 
   showPowerBadge(kind) {
@@ -137,8 +143,11 @@ export class PlayerEntity {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // Crisp rim & glossy specular highlight
-    ctx.lineWidth = 3.5;
+    // Crisp rim & glossy specular highlight (visible on both light & dark arenas)
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)';
+    ctx.stroke();
+    ctx.lineWidth = 2;
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
     ctx.stroke();
 
@@ -167,12 +176,13 @@ export class PlayerEntity {
     canvasTex.refresh();
   }
 
-  syncFromState(playerState, nowServerApprox, localHasRadar) {
+  syncFromState(playerState, nowServerApprox, localHasRadar, isLeader = false) {
     this.targetX = playerState.x;
     this.targetY = playerState.y;
     this.targetAngle = playerState.angle;
     this.alive = playerState.alive;
     this.container.setVisible(playerState.alive);
+    this.crownLabel?.setVisible(!!(playerState.alive && isLeader));
 
     const prevLen = this.trailPts.length;
     this.trailPts.length = 0;
@@ -310,11 +320,13 @@ export class PlayerEntity {
     }
 
     // Smoothly swap player name <-> power icon while active
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
     const targetText = activeLabel || this.playerName;
     if (this.showingPowerLabel !== targetText) {
       this.showingPowerLabel = targetText;
       this.label.setText(targetText);
-      this.label.setColor(activeLabel ? '#facc15' : '#f8fafc');
+      this.label.setColor(activeLabel ? (isLight ? '#b45309' : '#facc15') : (isLight ? '#0f172a' : '#f8fafc'));
+      this.label.setStroke(isLight ? '#ffffff' : '#060913', 5);
       this.label.setScale(activeLabel ? 1.08 : 1);
     }
 
@@ -337,11 +349,11 @@ export class PlayerEntity {
       const blinkAlpha = ring.remaining <= 1800 ? (Math.sin(nowPerf * 0.02) > 0 ? 1.0 : 0.28) : 0.96;
       const alpha = blinkAlpha * fadeAlpha;
 
-      // Subtle dark contrast track + thick crisp white countdown arc
-      this.auraGfx.lineStyle(7.5, 0x060913, alpha * 0.45);
+      // High-contrast track + crisp countdown arc for both Light and Dark mode
+      this.auraGfx.lineStyle(7.5, isLight ? 0xffffff : 0x060913, alpha * (isLight ? 0.85 : 0.45));
       this.auraGfx.strokeCircle(this.x, this.y, ringRadius);
 
-      this.auraGfx.lineStyle(5.5, 0xffffff, alpha);
+      this.auraGfx.lineStyle(5.5, isLight ? 0x0f172a : 0xffffff, alpha);
       this.auraGfx.beginPath();
       this.auraGfx.arc(this.x, this.y, ringRadius, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * frac, false);
       this.auraGfx.strokePath();

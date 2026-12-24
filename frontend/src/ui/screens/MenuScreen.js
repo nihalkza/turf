@@ -153,8 +153,8 @@ export function createMenuScreen(root, actions) {
                 <div class="guide-card" style="border-color:rgba(249,115,22,0.55);">
                   <div class="guide-card-icon">💥</div>
                   <div class="guide-card-body">
-                    <strong>4x4 BLAST <span class="pu-dur">Every 10s</span></strong>
-                    <span>Pauses briefly &amp; expands a massive 4x4 circular capture wave around you!</span>
+                    <strong>6x6 BLAST <span class="pu-dur">Every 10s</span></strong>
+                    <span>Pauses briefly &amp; expands a massive 6x6 circular wave — eliminates rivals caught inside!</span>
                   </div>
                 </div>
                 <div class="guide-card" style="border-color:rgba(244,63,94,0.5);">
@@ -213,13 +213,6 @@ export function createMenuScreen(root, actions) {
                     <span>Earn 2x score bonus on every territory cell you capture!</span>
                   </div>
                 </div>
-                <div class="guide-card" style="border-color:rgba(244,63,94,0.5);">
-                  <div class="guide-card-icon">📡</div>
-                  <div class="guide-card-body">
-                    <strong>RADAR PULSE <span class="pu-dur">6s</span></strong>
-                    <span>Reveals all hidden enemy positions and movement!</span>
-                  </div>
-                </div>
               </div>
             </div>
           </div>
@@ -232,6 +225,10 @@ export function createMenuScreen(root, actions) {
                 <button type="button" class="chip-btn page-back-home">✕ HOME</button>
               </div>
               <div class="guide-cards-stack">
+                <div class="toggle-row" style="padding:14px;">
+                  <span>🎨 Theme Mode</span>
+                  <button id="home-toggle-theme-btn" type="button" class="btn btn-ghost" style="width:auto;padding:8px 16px;">☀️ LIGHT</button>
+                </div>
                 <div class="toggle-row" style="padding:14px;">
                   <span>🔊 All Audio (SFX &amp; Music)</span>
                   <button id="home-toggle-audio-btn" type="button" class="btn btn-ghost" style="width:auto;padding:8px 16px;">ON</button>
@@ -343,6 +340,7 @@ export function createMenuScreen(root, actions) {
   };
 
   const audioToggleBtn = el.querySelector('#home-toggle-audio-btn');
+  const themeToggleBtn = el.querySelector('#home-toggle-theme-btn');
   const bgVolSlider = el.querySelector('#home-bg-vol-slider');
   const bgVolVal = el.querySelector('#home-bg-vol-val');
   const installBtn = el.querySelector('#home-install-btn');
@@ -353,9 +351,26 @@ export function createMenuScreen(root, actions) {
     const on = !soundManager.isMuted();
     audioToggleBtn.textContent = on ? 'ON' : 'MUTED';
     audioToggleBtn.style.borderColor = on ? '#00d4ff' : '#ef4444';
+    const theme = localStorage.getItem('tt_theme') || 'light';
+    if (themeToggleBtn) {
+      themeToggleBtn.textContent = theme === 'light' ? '☀️ LIGHT' : '🌙 DARK';
+    }
     bgVolSlider.value = String(soundManager.gameBgVolumePct);
     bgVolVal.textContent = `${soundManager.gameBgVolumePct}%`;
   };
+
+  if (themeToggleBtn) {
+    themeToggleBtn.onclick = () => {
+      const cur = localStorage.getItem('tt_theme') || 'light';
+      const next = cur === 'light' ? 'dark' : 'light';
+      localStorage.setItem('tt_theme', next);
+      document.documentElement.setAttribute('data-theme', next);
+      window.dispatchEvent(new CustomEvent('tt-theme-change', { detail: next }));
+      soundManager.playClick();
+      syncHomeSettings();
+    };
+  }
+  window.addEventListener('tt-theme-change', syncHomeSettings);
 
   audioToggleBtn.onclick = () => {
     soundManager.setMuted(!soundManager.isMuted());
@@ -540,11 +555,11 @@ export function createMenuScreen(root, actions) {
         left.style.cssText = 'display:flex;flex-direction:column;gap:2px;min-width:0;';
 
         const top = document.createElement('div');
-        top.style.cssText = 'font-size:0.82rem;font-weight:700;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
-        top.textContent = `👑 ${r.hostName} • ${r.gameMode === 'endless' ? '♾️ Endless' : '🏆 Win'}`;
+        top.style.cssText = 'font-size:0.82rem;font-weight:700;color:var(--text-main);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        top.textContent = `👑 ${r.hostName} • ${r.gameMode === 'endless' ? '♾️ Endless' : r.gameMode === 'fun' ? '🔥 Fun' : r.gameMode === 'team' ? '🤝 Team' : '🏆 Win'}`;
 
         const sub = document.createElement('div');
-        sub.style.cssText = 'font-size:0.72rem;color:#94a3b8;';
+        sub.style.cssText = 'font-size:0.72rem;color:var(--text-muted);';
         sub.textContent = `Players: ${r.players}/${r.maxPlayers} • Code: ${r.roomCode}`;
 
         left.appendChild(top);

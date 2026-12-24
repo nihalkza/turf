@@ -26,16 +26,31 @@ export class GameScene extends Phaser.Scene {
   }
 
   create() {
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
+    this.cameras.main.setBackgroundColor(isLight ? '#eef3fa' : '#060913');
     const bgKeys = ['arena-bg-1', 'arena-bg-2', 'arena-bg-3'].filter(k => this.textures.exists(k));
     if (bgKeys.length > 0) {
       const chosenBg = bgKeys[Math.floor(Math.random() * bgKeys.length)];
-      this.bgImage = this.add.image(1000, 1000, chosenBg).setDepth(0);
-      const scale = Math.max(2200 / this.bgImage.width, 2200 / this.bgImage.height);
-      this.bgImage.setScale(scale).setAlpha(0.75);
+      this.bgImage = this.add.image(1400, 1400, chosenBg).setDepth(0);
+      const scale = Math.max(3000 / this.bgImage.width, 3000 / this.bgImage.height);
+      this.bgImage.setScale(scale).setAlpha(isLight ? 0.72 : 0.75);
     }
 
+    this.onThemeChange = e => {
+      const light = (e?.detail || localStorage.getItem('tt_theme') || 'light') === 'light';
+      this.cameras.main.setBackgroundColor(light ? '#eef3fa' : '#060913');
+      if (this.bgImage) this.bgImage.setAlpha(light ? 0.72 : 0.75);
+      if (this.territory) {
+        const shape = this.territory.arenaShape;
+        const params = this.territory.arenaParams;
+        this.territory.arenaShapeKey = '';
+        this.territory.setArenaShape(shape, params);
+      }
+    };
+    window.addEventListener('tt-theme-change', this.onThemeChange);
+
     this.territory = new Territory(this);
-    this.cameraCtrl = new CameraController(this, 2000);
+    this.cameraCtrl = new CameraController(this, 2800);
     this.cameraCtrl.fitArena();
 
     this.inputCtrl = new InputController(
@@ -65,6 +80,29 @@ export class GameScene extends Phaser.Scene {
         const myPlayer = myId ? roomManager.room?.state?.players?.get(myId) : null;
         if (myPlayer && msg.ownerIndex === myPlayer.playerIndex && msg.cells?.length > 0) {
           soundManager.playCapture();
+          if (msg.cells.length >= 6) {
+            const pctGain = ((msg.cells.length / 14800) * 100).toFixed(1);
+            const popTxt = msg.doubleActive ? `+${pctGain}% 2X!` : `+${pctGain}%`;
+            const pop = this.add
+              .text(myPlayer.x, myPlayer.y - 44, popTxt, {
+                fontFamily: 'Orbitron, sans-serif',
+                fontSize: '18px',
+                fontStyle: 'bold',
+                color: msg.doubleActive ? '#16a34a' : '#0284c7',
+                stroke: '#ffffff',
+                strokeThickness: 4
+              })
+              .setOrigin(0.5)
+              .setDepth(16);
+            this.tweens.add({
+              targets: pop,
+              y: myPlayer.y - 96,
+              alpha: 0,
+              duration: 900,
+              ease: 'Cubic.easeOut',
+              onComplete: () => pop.destroy()
+            });
+          }
         }
       }),
       roomManager.on('powerUpPickup', msg => {
@@ -94,7 +132,7 @@ export class GameScene extends Phaser.Scene {
           soundManager.playAreaBlast();
         }
         const col = parseInt((msg.color || '#f97316').replace('#', ''), 16);
-        this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 160, msg.durationMs || 1000);
+        this.spawnAreaBlastFx(msg.x, msg.y, col, msg.maxRadius || 240, msg.durationMs || 1000, msg.sessionId, msg.team || 0);
       }),
       roomManager.on('freezeFx', msg => {
         if (msg.sessionId === roomManager.room?.sessionId) {
@@ -206,7 +244,16 @@ export class GameScene extends Phaser.Scene {
 
     this.inputCtrl?.setEnabled(state.phase === 'playing' && !!(localPlayer && localPlayer.alive));
 
-    // Sync players
+    // Sync players & track #1 leader for Paper.io crown
+    let leaderId = '';
+    let leaderPct = -1;
+    state.players.forEach((ps, sid) => {
+      if (ps.alive && ps.territoryPct > leaderPct) {
+        leaderPct = ps.territoryPct;
+        leaderId = sid;
+      }
+    });
+
     const seenPlayers = new Set();
     state.players.forEach((ps, sid) => {
       seenPlayers.add(sid);
@@ -215,7 +262,7 @@ export class GameScene extends Phaser.Scene {
         entity = new PlayerEntity(this, ps, sid === myId);
         this.playerEntities.set(sid, entity);
       }
-      entity.syncFromState(ps, nowApprox, localHasRadar);
+      entity.syncFromState(ps, nowApprox, localHasRadar, sid === leaderId && leaderPct > 0);
     });
 
     for (const [sid, entity] of this.playerEntities.entries()) {
@@ -249,14 +296,21 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  spawnAreaBlastFx(x, y, colorInt, maxRadius = 100, durationMs = 840) {
-    const circle = this.add.circle(x, y, maxRadius * 0.25, colorInt, 0.28).setDepth(6);
-    circle.setStrokeStyle(4, 0xffffff, 0.9);
+  spawnAreaBlastFx(x, y, colorInt, maxRadius = 240, durationMs = 1000, ownerSessionId = '', ownerTeam = 0) {
+    const myId = roomManager.room?.sessionId;
+    const myPlayer = myId ? roomManager.room?.state?.players?.get(myId) : null;
+    const myTeam = myPlayer?.team || 0;
+    const isEnemyBlast = ownerSessionId && ownerSessionId !== myId && !(myTeam > 0 && myTeam === ownerTeam);
+
+    const fillCol = isEnemyBlast ? 0xef4444 : colorInt;
+    const strokeCol = isEnemyBlast ? 0xdc2626 : 0xffffff;
+    const circle = this.add.circle(x, y, maxRadius * 0.25, fillCol, isEnemyBlast ? 0.22 : 0.28).setDepth(11);
+    circle.setStrokeStyle(isEnemyBlast ? 6 : 4, strokeCol, 0.96);
 
     this.tweens.add({
       targets: circle,
       radius: maxRadius,
-      alpha: { from: 0.34, to: 0.08 },
+      alpha: { from: isEnemyBlast ? 0.42 : 0.34, to: 0.1 },
       duration: durationMs,
       ease: 'Sine.easeOut',
       onComplete: () => circle.destroy()
@@ -273,8 +327,8 @@ export class GameScene extends Phaser.Scene {
       this.time.delayedCall(st.delay, () => {
         if (!this.scene?.isActive()) return;
         const r = maxRadius * st.mult;
-        const ring = this.add.circle(x, y, r, colorInt, 0).setDepth(12);
-        ring.setStrokeStyle(4, 0xfacc15, 0.95);
+        const ring = this.add.circle(x, y, r, fillCol, 0).setDepth(12);
+        ring.setStrokeStyle(isEnemyBlast ? 5 : 4, isEnemyBlast ? 0xef4444 : 0xfacc15, 0.96);
         this.tweens.add({
           targets: ring,
           scale: { from: 0.92, to: 1.15 },
@@ -283,7 +337,7 @@ export class GameScene extends Phaser.Scene {
           ease: 'Cubic.easeOut',
           onComplete: () => ring.destroy()
         });
-        this.spawnBurst(x, y, colorInt, 8);
+        this.spawnBurst(x, y, fillCol, 8);
       });
     });
   }
@@ -599,6 +653,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   cleanupScene() {
+    if (this.onThemeChange) {
+      window.removeEventListener('tt-theme-change', this.onThemeChange);
+      this.onThemeChange = null;
+    }
     if (this.onResize) {
       this.scale.off('resize', this.onResize);
       this.onResize = null;

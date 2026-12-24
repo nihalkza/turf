@@ -17,7 +17,7 @@ export function createLobbyScreen(root, actions) {
     <div class="menu-bg-overlay"></div>
     <div class="glass-card stack lobby-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <h2 style="margin:0;font-family:Orbitron,sans-serif;font-size:1.05rem;color:#f8fafc;">ARENA LOBBY</h2>
+        <h2 style="margin:0;font-family:Orbitron,sans-serif;font-size:1.05rem;color:var(--text-main);">ARENA LOBBY</h2>
         <span id="lobby-count-badge" class="badge badge-wait">1 / 5 PLAYERS</span>
       </div>
 
@@ -41,14 +41,14 @@ export function createLobbyScreen(root, actions) {
           </div>
           <span id="mode-guest-badge" class="badge badge-ready hidden">WIN MODE</span>
         </div>
-        <div id="mode-desc" style="font-size:0.75rem;color:#cbd5e1;line-height:1.25;">
+        <div id="mode-desc" style="font-size:0.75rem;color:var(--text-muted);line-height:1.25;">
           Cut all rivals or control the most territory (or 100%) to win!
         </div>
       </div>
 
       <div id="lobby-players" class="lobby-players-grid"></div>
 
-      <div id="lobby-wait-msg" style="text-align:center;font-size:0.78rem;color:#94a3b8;">
+      <div id="lobby-wait-msg" style="text-align:center;font-size:0.78rem;color:var(--text-muted);">
         Waiting for players (min 2 to start)...
       </div>
 
@@ -128,7 +128,7 @@ export function createLobbyScreen(root, actions) {
 
   const SYSTEM_TIPS = [
     '💡 PRO TIP: Arena boundary ke paas +24% extra speed milti hai — fast escape ke liye use karo!',
-    '💥 POWER SECRET: 4x4 Blast har 10s me spawn hota hai — touch karte hi huge area capture!',
+    '💥 POWER SECRET: 6x6 Blast har 10s me spawn hota hai — touch karte hi huge area capture + rivals eliminated!',
     '🛡️ DEFENSE: Shield active ho to 1 baar tail cut hone se bach sakte ho!',
     '🔭 TACTIC: Zoom Out 8s ke liye poora battleground dikhata hai — hidden enemies spot karo!',
     '✂️ CONQUEST: Opponent ka poora base gher lo — bina tail kate bhi wo eliminate ho jayega!'
@@ -283,7 +283,15 @@ export function createLobbyScreen(root, actions) {
   startBtn.onclick = () => {
     soundManager.playClick();
     errEl.textContent = '';
+    startBtn.disabled = true;
+    startBtn.textContent = 'STARTING...';
     actions.onStartMatch();
+    setTimeout(() => {
+      if (!el.classList.contains('hidden')) {
+        startBtn.textContent = 'START MATCH';
+        startBtn.disabled = false;
+      }
+    }, 1500);
   };
 
   leaveBtn.onclick = () => {
@@ -312,7 +320,7 @@ export function createLobbyScreen(root, actions) {
     state.players.forEach(p => list.push(p));
     list.sort((a, b) => a.playerIndex - b.playerIndex);
 
-    countBadge.textContent = `${list.length} / 5 PLAYERS`;
+    countBadge.textContent = `${list.length} / 6 PLAYERS`;
     playersBox.innerHTML = '';
 
     myReady = false;

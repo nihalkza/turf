@@ -5,7 +5,7 @@ import {
   pickRandomArenaShape
 } from '../game/ArenaShape.js';
 
-const GRID_SIZE = 100;
+const GRID_SIZE = 140;
 const CELL_SIZE = 20;
 const ARENA_PIXELS = GRID_SIZE * CELL_SIZE;
 const TOTAL_CELLS = GRID_SIZE * GRID_SIZE;
@@ -41,7 +41,6 @@ const POWERUP_TYPES = [
   'SHIELD',
   'TELEPORT',
   'DOUBLE_CAPTURE',
-  'RADAR',
   'ZOOM_OUT',
   'AREA_BLAST',
   'MAGNET',
@@ -50,11 +49,12 @@ const POWERUP_TYPES = [
 ];
 
 const SPAWN_CENTERS = [
-  { gx: 22, gy: 50, angle: 0 },
-  { gx: 78, gy: 50, angle: Math.PI },
-  { gx: 50, gy: 22, angle: Math.PI * 0.5 },
-  { gx: 50, gy: 78, angle: -Math.PI * 0.5 },
-  { gx: 30, gy: 30, angle: Math.PI * 0.25 }
+  { gx: 30, gy: 70, angle: 0 },
+  { gx: 110, gy: 70, angle: Math.PI },
+  { gx: 70, gy: 30, angle: Math.PI * 0.5 },
+  { gx: 70, gy: 110, angle: -Math.PI * 0.5 },
+  { gx: 42, gy: 42, angle: Math.PI * 0.25 },
+  { gx: 98, gy: 98, angle: -Math.PI * 0.75 }
 ];
 
 function normalizeAngle(a) {
@@ -102,6 +102,7 @@ export class OfflineMatchEngine {
     this.trailCells = new Map();
     this.targetAngles = new Map();
     this.prevPositions = new Map();
+    this.boundaryAutopilot = new Map();
     this.botBrains = new Map();
     this.pendingBlasts = [];
     this.pendingFinish = null;
@@ -182,6 +183,7 @@ export class OfflineMatchEngine {
   send(type, payload = {}) {
     if (type === 'input' && typeof payload.dx === 'number' && typeof payload.dy === 'number') {
       if (Math.hypot(payload.dx, payload.dy) > 0.05) {
+        this.boundaryAutopilot.delete(this.sessionId);
         this.targetAngles.set(this.sessionId, Math.atan2(payload.dy, payload.dx));
       }
     } else if (type === 'useTeleport') {
@@ -258,6 +260,7 @@ export class OfflineMatchEngine {
     this.trailCells.clear();
     this.targetAngles.clear();
     this.prevPositions.clear();
+    this.boundaryAutopilot.clear();
     this.botBrains.clear();
     this.pendingBlasts = [];
     this.pendingFinish = null;
@@ -557,6 +560,66 @@ export class OfflineMatchEngine {
             version: this.state.territoryVersion,
             doubleActive: ownerPlayer.doubleUntil > now
           });
+        }
+
+        // 6x6 Blast Kill Zone: eliminate opponents caught inside the expanding blast area
+        const blastRadiusPx = st.rCells * CELL_SIZE;
+        for (const opp of playerList) {
+          if (!opp.alive || opp.sessionId === blast.sessionId) continue;
+          if (ownerPlayer.team > 0 && opp.team === ownerPlayer.team) continue;
+          if (opp.ghostUntil > now) continue;
+          if (Math.hypot(opp.x - blast.x, opp.y - blast.y) <= blastRadiusPx) {
+            if (opp.shieldUntil > now) {
+              opp.shieldUntil = 0;
+              this.emitMsg('shieldDeflect', { sessionId: opp.sessionId, x: opp.x, y: opp.y });
+              continue;
+            }
+            opp.alive = false;
+            if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
+              opp.respawnAt = now + 3000;
+            }
+            this.clearPlayerTrail(opp);
+            if (this.state.gameMode === 'team') {
+              const aliveMate = playerList.find(p => p.alive && p.team === opp.team && p.sessionId !== opp.sessionId);
+              if (aliveMate) {
+                const transferred = this.transferPlayerTerritory(opp.playerIndex, aliveMate.playerIndex);
+                if (transferred.length > 0) {
+                  this.state.territoryVersion++;
+                  this.emitMsg('territoryDelta', {
+                    ownerIndex: aliveMate.playerIndex,
+                    cells: transferred,
+                    clearedCells: [],
+                    version: this.state.territoryVersion,
+                    doubleActive: false
+                  });
+                }
+              } else {
+                const cleared = this.clearPlayerTerritory(opp.playerIndex);
+                if (cleared.length > 0) {
+                  this.state.territoryVersion++;
+                  this.emitMsg('territoryDelta', { ownerIndex: 0, cells: [], clearedCells: cleared, version: this.state.territoryVersion, doubleActive: false });
+                }
+              }
+            } else {
+              const cleared = this.clearPlayerTerritory(opp.playerIndex);
+              if (cleared.length > 0) {
+                this.state.territoryVersion++;
+                this.emitMsg('territoryDelta', { ownerIndex: 0, cells: [], clearedCells: cleared, version: this.state.territoryVersion, doubleActive: false });
+              }
+            }
+            ownerPlayer.kills += 1;
+            this.updateScores();
+            this.emitMsg('playerEliminated', {
+              loserSessionId: opp.sessionId,
+              winnerSessionId: ownerPlayer.sessionId,
+              winnerName: ownerPlayer.name,
+              x: opp.x,
+              y: opp.y,
+              cutX: blast.x,
+              cutY: blast.y,
+              color: opp.color
+            });
+          }
         }
       }
       if (blast.stages.length === 0) this.pendingBlasts.splice(i, 1);
@@ -994,9 +1057,35 @@ export class OfflineMatchEngine {
     const curDist = Math.hypot(curDx, curDy);
     const curTheta = Math.atan2(curDy, curDx);
     const curMaxR = getArenaRadiusAtAngle(curTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
-    const nearBoundary = curDist >= curMaxR - CELL_SIZE * 1.4;
+    const autoSign = this.boundaryAutopilot.get(player.sessionId);
+    const nearBoundary = autoSign !== undefined || curDist >= curMaxR - CELL_SIZE * 1.4;
     const speedMult = (player.speedUntil > now ? SPEED_BOOST_MULT : 1.0) * (nearBoundary ? BOUNDARY_SPEED_MULT : 1.0);
     const speed = BASE_SPEED * speedMult;
+
+    if (autoSign !== undefined) {
+      if (player.isBot) {
+        this.boundaryAutopilot.delete(player.sessionId);
+      } else {
+        const eps = 0.025;
+        const r1 = getArenaRadiusAtAngle(curTheta - eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+        const r2 = getArenaRadiusAtAngle(curTheta + eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+        const tx = Math.cos(curTheta + eps) * r2 - Math.cos(curTheta - eps) * r1;
+        const ty = Math.sin(curTheta + eps) * r2 - Math.sin(curTheta - eps) * r1;
+        const t1 = normalizeAngle(Math.atan2(ty, tx));
+        const tangent = autoSign > 0 ? t1 : normalizeAngle(t1 + Math.PI);
+        const stepX = player.x + Math.cos(tangent) * speed * dt;
+        const stepY = player.y + Math.sin(tangent) * speed * dt;
+        const nTheta = Math.atan2(stepY - center, stepX - center);
+        const nMaxR = getArenaRadiusAtAngle(nTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+        player.x = center + Math.cos(nTheta) * nMaxR;
+        player.y = center + Math.sin(nTheta) * nMaxR;
+        player.angle = tangent;
+        player.dirX = Math.cos(tangent);
+        player.dirY = Math.sin(tangent);
+        this.targetAngles.set(player.sessionId, tangent);
+        return;
+      }
+    }
 
     let nx = player.x + player.dirX * speed * dt;
     let ny = player.y + player.dirY * speed * dt;
@@ -1015,8 +1104,12 @@ export class OfflineMatchEngine {
       const ty = Math.sin(theta + eps) * r2 - Math.sin(theta - eps) * r1;
       const t1 = normalizeAngle(Math.atan2(ty, tx));
       const t2 = normalizeAngle(t1 + Math.PI);
-      const tangent = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle)) ? t1 : t2;
-      player.angle = normalizeAngle(player.angle + normalizeAngle(tangent - player.angle) * Math.min(1, dt * 14));
+      const useT1 = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle));
+      const tangent = useT1 ? t1 : t2;
+      if (!player.isBot) {
+        this.boundaryAutopilot.set(player.sessionId, useT1 ? 1 : -1);
+      }
+      player.angle = tangent;
       player.dirX = Math.cos(player.angle);
       player.dirY = Math.sin(player.angle);
       this.targetAngles.set(player.sessionId, tangent);
@@ -1324,18 +1417,19 @@ export class OfflineMatchEngine {
             x: bx,
             y: by,
             stages: [
-              { at: now + 180, rCells: 2.0 },
-              { at: now + 440, rCells: 4.0 },
-              { at: now + 700, rCells: 6.0 },
-              { at: now + 960, rCells: 8.0 }
+              { at: now + 180, rCells: 3.0 },
+              { at: now + 440, rCells: 6.0 },
+              { at: now + 700, rCells: 9.0 },
+              { at: now + 960, rCells: 12.0 }
             ]
           });
           this.emitMsg('areaBlastFx', {
             sessionId: pickedBy.sessionId,
+            team: pickedBy.team,
             x: bx,
             y: by,
             color: pickedBy.color,
-            maxRadius: 160,
+            maxRadius: 240,
             durationMs: 1000
           });
         }

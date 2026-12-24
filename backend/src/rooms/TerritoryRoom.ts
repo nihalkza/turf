@@ -226,7 +226,8 @@ export class TerritoryRoom extends Room<GameState> {
     this.movement.initPlayer(player, start.x, start.y, start.angle);
 
     this.state.players.set(client.sessionId, player);
-    if (!this.state.hostSessionId) {
+    const curHost = this.state.hostSessionId ? this.state.players.get(this.state.hostSessionId) : undefined;
+    if (!curHost || !curHost.connected) {
       this.state.hostSessionId = client.sessionId;
     }
     this.assignTeamsAndColors();
@@ -255,7 +256,7 @@ export class TerritoryRoom extends Room<GameState> {
     const inActiveMatch = this.state.phase === 'countdown' || this.state.phase === 'playing';
     if (!consented && (inActiveMatch || this.state.phase === 'lobby')) {
       try {
-        await this.allowReconnection(client, this.state.phase === 'lobby' ? 15 : 8);
+        await this.allowReconnection(client, this.state.phase === 'lobby' ? 20 : 30);
         player.connected = true;
         client.send('territorySync', {
           rle: this.territory.encodeRle(),
@@ -433,7 +434,7 @@ export class TerritoryRoom extends Room<GameState> {
     if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
       const aliveNow = this.getAlivePlayers();
       for (const pl of playerList) {
-        if (!pl.alive && pl.connected && pl.respawnAt > 0 && now >= pl.respawnAt) {
+        if (!pl.alive && pl.respawnAt > 0 && now >= pl.respawnAt) {
           pl.respawnAt = 0;
           this.territory.clearPlayerTrail(pl);
           const spawn = this.territory.spawnAtEmptyArea(pl.playerIndex, aliveNow);
@@ -474,7 +475,7 @@ export class TerritoryRoom extends Room<GameState> {
       }
 
       const survivors = this.getAlivePlayers();
-      const pendingRespawns = playerList.some(p => !p.alive && p.connected && p.respawnAt > 0);
+      const pendingRespawns = playerList.some(p => !p.alive && p.respawnAt > 0);
       if (this.state.gameMode === 'team') {
         const activeTeams = new Set(
           playerList.filter(p => p.alive || (p.connected && p.respawnAt > 0)).map(p => p.team)
@@ -525,6 +526,66 @@ export class TerritoryRoom extends Room<GameState> {
             version: this.state.territoryVersion,
             doubleActive: ownerPlayer.doubleUntil > now
           });
+        }
+
+        // 6x6 Blast Kill Zone: any opponent caught inside the expanding blast circle is eliminated
+        const blastRadiusPx = st.rCells * 20;
+        for (const opp of playerList) {
+          if (!opp.alive || opp.sessionId === blast.sessionId) continue;
+          if (ownerPlayer.team > 0 && opp.team === ownerPlayer.team) continue;
+          if (opp.ghostUntil > now) continue;
+          if (Math.hypot(opp.x - blast.x, opp.y - blast.y) <= blastRadiusPx) {
+            if (opp.shieldUntil > now) {
+              opp.shieldUntil = 0;
+              this.broadcast('shieldDeflect', { sessionId: opp.sessionId, x: opp.x, y: opp.y });
+              continue;
+            }
+            opp.alive = false;
+            if (this.state.gameMode === 'endless' || this.state.gameMode === 'fun' || this.state.gameMode === 'team') {
+              opp.respawnAt = now + 3000;
+            }
+            this.territory.clearPlayerTrail(opp);
+            if (this.state.gameMode === 'team') {
+              const aliveMate = playerList.find(p => p.alive && p.team === opp.team && p.sessionId !== opp.sessionId);
+              if (aliveMate) {
+                const transferred = this.territory.transferPlayerTerritory(opp.playerIndex, aliveMate.playerIndex);
+                if (transferred.length > 0) {
+                  this.state.territoryVersion++;
+                  this.broadcast('territoryDelta', {
+                    ownerIndex: aliveMate.playerIndex,
+                    cells: transferred,
+                    clearedCells: [],
+                    version: this.state.territoryVersion,
+                    doubleActive: false
+                  });
+                }
+              } else {
+                const cleared = this.territory.clearPlayerTerritory(opp.playerIndex);
+                if (cleared.length > 0) {
+                  this.state.territoryVersion++;
+                  this.broadcast('territoryDelta', { ownerIndex: 0, cells: [], clearedCells: cleared, version: this.state.territoryVersion, doubleActive: false });
+                }
+              }
+            } else {
+              const cleared = this.territory.clearPlayerTerritory(opp.playerIndex);
+              if (cleared.length > 0) {
+                this.state.territoryVersion++;
+                this.broadcast('territoryDelta', { ownerIndex: 0, cells: [], clearedCells: cleared, version: this.state.territoryVersion, doubleActive: false });
+              }
+            }
+            ownerPlayer.kills += 1;
+            this.scores.updateScores(this.state, this.territory);
+            this.broadcast('playerEliminated', {
+              loserSessionId: opp.sessionId,
+              winnerSessionId: ownerPlayer.sessionId,
+              winnerName: ownerPlayer.name,
+              x: opp.x,
+              y: opp.y,
+              cutX: blast.x,
+              cutY: blast.y,
+              color: opp.color
+            });
+          }
         }
       }
       if (blast.stages.length === 0) {
@@ -745,18 +806,19 @@ export class TerritoryRoom extends Room<GameState> {
           x: bx,
           y: by,
           stages: [
-            { at: now + 180, rCells: 2.0 },
-            { at: now + 440, rCells: 4.0 },
-            { at: now + 700, rCells: 6.0 },
-            { at: now + 960, rCells: 8.0 }
+            { at: now + 180, rCells: 3.0 },
+            { at: now + 440, rCells: 6.0 },
+            { at: now + 700, rCells: 9.0 },
+            { at: now + 960, rCells: 12.0 }
           ]
         });
         this.broadcast('areaBlastFx', {
           sessionId: puEvent.pickedUpBy.sessionId,
+          team: puEvent.pickedUpBy.team,
           x: bx,
           y: by,
           color: puEvent.pickedUpBy.color,
-          maxRadius: 160,
+          maxRadius: 240,
           durationMs: 1000
         });
       }

@@ -7,11 +7,11 @@ export function createModals(root) {
     <div id="how-modal" class="modal-backdrop hidden">
       <div class="glass-card stack">
         <h2 style="margin:0;font-family:Orbitron,sans-serif;color:#00d4ff;">HOW TO PLAY</h2>
-        <div style="font-size:0.9rem;line-height:1.5;color:#cbd5e1;">
+        <div style="font-size:0.9rem;line-height:1.5;color:var(--text-muted);">
           <p style="margin:0 0 8px;"><strong>1. Capture Territory:</strong> Leave your zone to draw a glowing trail, then return to enclose and claim the area inside.</p>
           <p style="margin:0 0 8px;"><strong>2. Slice &amp; Eliminate:</strong> Cross your opponent's exposed trail to eliminate them immediately and win the match!</p>
           <p style="margin:0 0 8px;"><strong>3. Controls:</strong> Desktop uses <strong>WASD / Arrows</strong> (Space = Teleport). Mobile uses <strong>Touch Joystick / Swipe</strong> + Teleport button.</p>
-          <p style="margin:0;"><strong>4. Power-Ups:</strong> ⚡ Speed (+45% for 5s), 🛡️ Shield (blocks 1 trail cut), 🌀 Teleport (warp home safely), 2X Double Points (8s), 📡 Radar (reveals enemies 6s), 🔭 Zoom Out (wider view 8s), 💥 4x4 Blast (captures huge expanding circle around you).</p>
+          <p style="margin:0;"><strong>4. Power-Ups:</strong> ⚡ Speed (+45% for 5s), 🛡️ Shield (blocks 1 trail cut), 🌀 Teleport (warp home safely), 2X Double Points (8s), 🔭 Zoom Out (wider view 8s), 💥 6x6 Blast (captures 6x6 circle &amp; kills rivals inside), 🧲 Magnet (8s), 👻 Ghost (5s), ❄️ Freeze Bomb (3s).</p>
         </div>
         <button id="close-how-btn" class="btn btn-primary">GOT IT</button>
       </div>
@@ -20,6 +20,10 @@ export function createModals(root) {
     <div id="settings-modal" class="modal-backdrop hidden">
       <div class="glass-card stack">
         <h2 style="margin:0;font-family:Orbitron,sans-serif;color:#a855f7;">SETTINGS</h2>
+        <div class="toggle-row">
+          <span>Theme Mode</span>
+          <button id="toggle-theme-btn" class="btn btn-ghost" style="padding:8px 14px;">☀️ LIGHT</button>
+        </div>
         <div class="toggle-row">
           <span>All Audio (SFX &amp; Music)</span>
           <button id="toggle-sfx-btn" class="btn btn-ghost" style="padding:8px 14px;">ON</button>
@@ -32,7 +36,7 @@ export function createModals(root) {
           <input id="game-bg-vol-slider" type="range" min="0" max="100" step="1" value="20" style="width:100%;accent-color:#00d4ff;cursor:pointer;" />
         </div>
         <button id="install-app-btn" class="btn btn-purple" style="padding:11px 14px;font-size:0.84rem;">📲 ADD TO HOME SCREEN (INSTALL APP)</button>
-        <div id="install-app-hint" style="font-size:0.75rem;color:#94a3b8;text-align:center;min-height:14px;"></div>
+        <div id="install-app-hint" style="font-size:0.75rem;color:var(--text-muted);text-align:center;min-height:14px;"></div>
         <button id="close-settings-btn" class="btn btn-primary">DONE</button>
       </div>
     </div>
@@ -40,8 +44,8 @@ export function createModals(root) {
     <div id="pause-modal" class="modal-backdrop hidden">
       <div class="glass-card stack">
         <h2 style="margin:0;font-family:Orbitron,sans-serif;text-align:center;">MATCH PAUSED</h2>
-        <p style="margin:0;font-size:0.86rem;color:#94a3b8;text-align:center;">
-          Note: The online 1v1 simulation continues on the server in real time.
+        <p style="margin:0;font-size:0.86rem;color:var(--text-muted);text-align:center;">
+          Note: Online matches continue live on the server while paused.
         </p>
         <button id="resume-match-btn" class="btn btn-primary">RESUME</button>
         <button id="leave-match-btn" class="btn btn-danger">LEAVE MATCH</button>
@@ -62,6 +66,17 @@ export function createModals(root) {
         </div>
       </div>
     </div>
+
+    <div id="reconnect-modal" class="modal-backdrop hidden">
+      <div class="glass-card stack" style="max-width:400px;text-align:center;">
+        <h2 style="margin:0;font-family:Orbitron,sans-serif;color:#f59e0b;font-size:1.15rem;">⚠️ CONNECTION LOST</h2>
+        <p id="reconnect-msg" style="margin:0;font-size:0.88rem;color:#64748b;">
+          Network hiccup detected. Tap Retry to re-enter your live match!
+        </p>
+        <button id="retry-reconnect-btn" class="btn btn-primary">🔄 RETRY REJOIN</button>
+        <button id="abort-reconnect-btn" class="btn btn-danger">🚪 EXIT TO MENU</button>
+      </div>
+    </div>
   `;
   root.appendChild(wrap);
 
@@ -69,6 +84,11 @@ export function createModals(root) {
   const settingsModal = wrap.querySelector('#settings-modal');
   const pauseModal = wrap.querySelector('#pause-modal');
   const statsModal = wrap.querySelector('#stats-modal');
+  const reconnectModal = wrap.querySelector('#reconnect-modal');
+  const reconnectMsg = wrap.querySelector('#reconnect-msg');
+  const retryReconnectBtn = wrap.querySelector('#retry-reconnect-btn');
+  const abortReconnectBtn = wrap.querySelector('#abort-reconnect-btn');
+  const themeBtn = wrap.querySelector('#toggle-theme-btn');
   const statsGrid = wrap.querySelector('#stats-grid');
   const statsWinBadge = wrap.querySelector('#stats-winrate-badge');
   const statsWinFill = wrap.querySelector('#stats-winbar-fill');
@@ -124,7 +144,21 @@ export function createModals(root) {
     sfxBtn.style.borderColor = audioOn ? '#00d4ff' : '#ef4444';
     bgVolSlider.value = String(soundManager.gameBgVolumePct);
     bgVolVal.textContent = `${soundManager.gameBgVolumePct}%`;
+    const theme = localStorage.getItem('tt_theme') || 'light';
+    if (themeBtn) themeBtn.textContent = theme === 'light' ? '☀️ LIGHT' : '🌙 DARK';
   };
+
+  if (themeBtn) {
+    themeBtn.onclick = () => {
+      const cur = localStorage.getItem('tt_theme') || 'light';
+      const next = cur === 'light' ? 'dark' : 'light';
+      localStorage.setItem('tt_theme', next);
+      document.documentElement.setAttribute('data-theme', next);
+      window.dispatchEvent(new CustomEvent('tt-theme-change', { detail: next }));
+      soundManager.playClick();
+      syncAudioButtons();
+    };
+  }
 
   wrap.querySelector('#close-how-btn').onclick = () => {
     soundManager.playClick();
@@ -197,6 +231,31 @@ export function createModals(root) {
     },
     openPause: () => pauseModal.classList.remove('hidden'),
     closePause: () => pauseModal.classList.add('hidden'),
+    openReconnect: (onRetry, onAbort) => {
+      reconnectMsg.textContent = 'Network hiccup detected. Tap Retry to re-enter your live match!';
+      retryReconnectBtn.disabled = false;
+      retryReconnectBtn.textContent = '🔄 RETRY REJOIN';
+      retryReconnectBtn.onclick = async () => {
+        soundManager.playClick();
+        retryReconnectBtn.disabled = true;
+        retryReconnectBtn.textContent = 'RECONNECTING...';
+        const ok = await onRetry();
+        if (ok) {
+          reconnectModal.classList.add('hidden');
+        } else {
+          retryReconnectBtn.disabled = false;
+          retryReconnectBtn.textContent = '🔄 RETRY REJOIN';
+          reconnectMsg.textContent = 'Still offline — check your internet & tap Retry again!';
+        }
+      };
+      abortReconnectBtn.onclick = () => {
+        soundManager.playClick();
+        reconnectModal.classList.add('hidden');
+        onAbort();
+      };
+      reconnectModal.classList.remove('hidden');
+    },
+    closeReconnect: () => reconnectModal.classList.add('hidden'),
     onLeaveMatch: fn => {
       wrap.querySelector('#leave-match-btn').onclick = () => {
         soundManager.playClick();
