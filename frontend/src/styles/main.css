@@ -1,4 +1,17 @@
 :root {
+  --bg-dark: #eef3fa;
+  --bg-panel: rgba(255, 255, 255, 0.9);
+  --border-glow: rgba(15, 23, 42, 0.14);
+  --neon-blue: #0284c7;
+  --neon-purple: #7c3aed;
+  --neon-green: #16a34a;
+  --neon-amber: #d97706;
+  --neon-red: #dc2626;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+}
+
+html[data-theme="dark"] {
   --bg-dark: #060913;
   --bg-panel: rgba(12, 18, 36, 0.78);
   --border-glow: rgba(0, 212, 255, 0.28);
@@ -24,11 +37,15 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: radial-gradient(circle at 20% 20%, #0f172a 0%, #060913 70%);
+  background: var(--bg-dark);
   color: var(--text-main);
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   touch-action: none;
   overscroll-behavior: none;
+}
+
+html[data-theme="dark"], html[data-theme="dark"] body {
+  background: radial-gradient(circle at 20% 20%, #0f172a 0%, #060913 70%);
 }
 
 input {
@@ -748,6 +765,7 @@ input {
 #hud-screen {
   justify-content: space-between;
   pointer-events: none;
+  background: transparent !important;
   padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
 }
 
@@ -875,15 +893,23 @@ input {
 }
 
 .minimap-box {
-  width: 96px;
-  height: 96px;
+  width: 92px;
+  height: 92px;
   border-radius: 12px;
   border: none;
   background: transparent;
-  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65));
+  filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.45));
   overflow: visible;
   pointer-events: none;
   flex-shrink: 0;
+}
+
+.minimap-top-right {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 104px);
+  right: 12px;
+  z-index: 15;
+  opacity: 0.72;
 }
 
 .minimap-box canvas {
@@ -1780,4 +1806,121 @@ input {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Paper.io-inspired Light Mode UI Overrides (default when data-theme="light") */
+html:not([data-theme="dark"]) .screen:not(#hud-screen) {
+  background: linear-gradient(165deg, #f8fafc 0%, #e9f0f8 55%, #dfe8f4 100%);
+}
+
+html:not([data-theme="dark"]) .menu-bg-overlay {
+  background: linear-gradient(180deg, rgba(248, 250, 252, 0.78) 0%, rgba(235, 242, 250, 0.86) 100%);
+}
+
+html:not([data-theme="dark"]) .menu-bg-img {
+  opacity: 0.22;
+}
+
+html:not([data-theme="dark"]) .glass-card,
+html:not([data-theme="dark"]) .lobby-chat-dock,
+html:not([data-theme="dark"]) .play-mode-popover {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.1);
+}
+
+html:not([data-theme="dark"]) .neon-input,
+html:not([data-theme="dark"]) .open-rooms-box,
+html:not([data-theme="dark"]) .open-room-row,
+html:not([data-theme="dark"]) .player-card,
+html:not([data-theme="dark"]) .guide-card,
+html:not([data-theme="dark"]) .toggle-row,
+html:not([data-theme="dark"]) .stat-tech-card,
+html:not([data-theme="dark"]) .offline-mode-block,
+html:not([data-theme="dark"]) .chat-messages {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+html:not([data-theme="dark"]) .hud-player,
+html:not([data-theme="dark"]) .hud-center,
+html:not([data-theme="dark"]) .standing-pill,
+html:not([data-theme="dark"]) .pu-pill,
+html:not([data-theme="dark"]) .pu-toast,
+html:not([data-theme="dark"]) .menu-thumb-dock,
+html:not([data-theme="dark"]) .news-ribbon {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+}
+
+html:not([data-theme="dark"]) .dock-btn,
+html:not([data-theme="dark"]) .chip-btn,
+html:not([data-theme="dark"]) .off-mode-tab,
+html:not([data-theme="dark"]) .btn-ghost {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #1e293b;
+}
+
+html:not([data-theme="dark"]) .off-mode-tab.active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+}
+
+html:not([data-theme="dark"]) .btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #b91c1c;
+}
+
+html:not([data-theme="dark"]) .mode-choice-btn {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+}
+
+html:not([data-theme="dark"]) .mode-choice-text small,
+html:not([data-theme="dark"]) .guide-card-body span,
+html:not([data-theme="dark"]) .hud-score,
+html:not([data-theme="dark"]) .field-label,
+html:not([data-theme="dark"]) .popover-title,
+html:not([data-theme="dark"]) .stat-tech-lbl,
+html:not([data-theme="dark"]) .dock-label {
+  color: #475569 !important;
+}
+
+html:not([data-theme="dark"]) .news-marquee-track,
+html:not([data-theme="dark"]) .guide-card-body strong,
+html:not([data-theme="dark"]) .mode-choice-text strong,
+html:not([data-theme="dark"]) .chat-line,
+html:not([data-theme="dark"]) .chat-messages,
+html:not([data-theme="dark"]) .hud-timer,
+html:not([data-theme="dark"]) .res-rank-row,
+html:not([data-theme="dark"]) .res-stats,
+html:not([data-theme="dark"]) .badge-wait {
+  color: #0f172a !important;
+}
+
+html:not([data-theme="dark"]) .page-head-title {
+  color: #0f172a !important;
+}
+
+html:not([data-theme="dark"]) .pu-dur {
+  background: rgba(2, 132, 199, 0.14) !important;
+  color: #0369a1 !important;
+}
+
+html:not([data-theme="dark"]) .brand-title {
+  background: linear-gradient(120deg, #0284c7, #7c3aed);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+html:not([data-theme="dark"]) .room-code-val {
+  color: #0284c7;
 }
