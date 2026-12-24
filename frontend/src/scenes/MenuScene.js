@@ -1,87 +1,166 @@
 import Phaser from 'phaser';
+import { PlayerEntity } from '../entities/Player.js';
+import { PowerUpEntity } from '../entities/PowerUp.js';
+import { Territory } from '../entities/Territory.js';
+import { OfflineMatchEngine } from '../offline/OfflineMatchEngine.js';
+import { CameraController } from '../systems/CameraController.js';
 
+/**
+ * Live 3-bot background arena in a random shape behind the Home screen,
+ * using the real game's OfflineMatchEngine, Territory, PlayerEntity, and PowerUpEntity.
+ */
 export class MenuScene extends Phaser.Scene {
   constructor() {
     super('MenuScene');
-    this.runners = [];
-    this.orbs = [];
+    this.territory = null;
+    this.cameraCtrl = null;
+    this.demoEngine = null;
+    this.playerEntities = new Map();
+    this.powerUpEntities = new Map();
   }
 
   create() {
-    const { width, height } = this.scale;
-    if (this.textures.exists('arena-bg')) {
-      this.bgImg = this.add.image(width * 0.5, height * 0.5, 'arena-bg').setAlpha(0.35);
-      const s = Math.max(width / this.bgImg.width, height / this.bgImg.height);
-      this.bgImg.setScale(s);
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
+    this.cameras.main.setBackgroundColor(isLight ? '#eef3fa' : '#060913');
+
+    const bgKeys = ['arena-bg-1', 'arena-bg-2', 'arena-bg-3'].filter(k => this.textures.exists(k));
+    if (bgKeys.length > 0) {
+      const chosenBg = bgKeys[Math.floor(Math.random() * bgKeys.length)];
+      this.bgImage = this.add.image(1400, 1400, chosenBg).setDepth(0);
+      const scale = Math.max(3000 / this.bgImage.width, 3000 / this.bgImage.height);
+      this.bgImage.setScale(scale).setAlpha(isLight ? 0.55 : 0.16);
     }
-    this.orbGfx = this.add.graphics();
-    this.trailGfx = this.add.graphics();
 
-    this.orbs = [
-      { x: width * 0.22, y: height * 0.24, r: 190, color: 0x00d4ff, alpha: 0.07 },
-      { x: width * 0.78, y: height * 0.75, r: 220, color: 0xa855f7, alpha: 0.08 }
-    ];
+    this.onThemeChange = e => {
+      const light = (e?.detail || localStorage.getItem('tt_theme') || 'light') === 'light';
+      this.cameras.main.setBackgroundColor(light ? '#eef3fa' : '#060913');
+      if (this.bgImage) this.bgImage.setAlpha(light ? 0.55 : 0.16);
+      if (this.territory) {
+        const shape = this.territory.arenaShape;
+        const params = this.territory.arenaParams;
+        this.territory.arenaShapeKey = '';
+        this.territory.setArenaShape(shape, params);
+      }
+    };
+    window.addEventListener('tt-theme-change', this.onThemeChange);
 
-    this.runners = [
-      { x: width * 0.2, y: height * 0.3, vx: 130, vy: 65, color: 0x00d4ff, pts: [] },
-      { x: width * 0.8, y: height * 0.7, vx: -120, vy: -80, color: 0xa855f7, pts: [] }
-    ];
+    this.territory = new Territory(this);
+    this.frameArena();
 
-    this.drawOrbs();
-    this.scale.on('resize', gameSize => {
-      this.orbs[0].x = gameSize.width * 0.22;
-      this.orbs[0].y = gameSize.height * 0.24;
-      this.orbs[1].x = gameSize.width * 0.78;
-      this.orbs[1].y = gameSize.height * 0.75;
-      this.drawOrbs();
+    this.demoEngine = new OfflineMatchEngine('Demo', 'endless', {
+      demoBotsOnly: true,
+      botCount: 3
     });
+
+    this.demoEngine.onMessage('territorySync', msg => {
+      this.territory?.applyRle(msg.rle);
+    });
+    this.demoEngine.onMessage('territoryDelta', msg => {
+      this.territory?.applyDelta(msg.ownerIndex, msg.cells, msg.clearedCells);
+    });
+    this.demoEngine.onStateChange(state => this.syncFromState(state));
+    this.demoEngine.start();
+    this.demoEngine.send('requestSync');
+
+    this.onResize = () => {
+      this.frameArena();
+    };
+    this.scale.on('resize', this.onResize);
+
+    this.events.once('shutdown', () => this.cleanupDemo());
+    this.events.once('destroy', () => this.cleanupDemo());
   }
 
-  drawOrbs() {
-    this.orbGfx.clear();
-    for (const o of this.orbs) {
-      for (let step = 4; step >= 1; step--) {
-        this.orbGfx.fillStyle(o.color, o.alpha * (0.35 / step) * 4);
-        this.orbGfx.fillCircle(o.x, o.y, o.r * (step / 4));
+  syncFromState(state) {
+    if (!state || !this.territory) return;
+    if (state.arenaShape) {
+      this.territory.setArenaShape(state.arenaShape, state.arenaParams || '');
+    }
+    this.territory.setOwnerColors(state.players);
+
+    const nowApprox = Date.now();
+    let leaderId = '';
+    let leaderPct = -1;
+    state.players.forEach((p, sid) => {
+      if (p.alive && p.territoryPct > leaderPct) {
+        leaderPct = p.territoryPct;
+        leaderId = sid;
+      }
+    });
+
+    const activeIds = new Set();
+    state.players.forEach((p, sid) => {
+      activeIds.add(sid);
+      let ent = this.playerEntities.get(sid);
+      if (!ent) {
+        ent = new PlayerEntity(this, p, false);
+        this.playerEntities.set(sid, ent);
+      }
+      ent.syncFromState(p, nowApprox, false, sid === leaderId && leaderPct > 0);
+    });
+    for (const [sid, ent] of this.playerEntities.entries()) {
+      if (!activeIds.has(sid)) {
+        ent.destroy();
+        this.playerEntities.delete(sid);
       }
     }
+
+    const activePuIds = new Set();
+    if (Array.isArray(state.powerUps)) {
+      for (const pu of state.powerUps) {
+        if (!pu) continue;
+        activePuIds.add(pu.id);
+        let ent = this.powerUpEntities.get(pu.id);
+        if (!ent) {
+          ent = new PowerUpEntity(this, pu);
+          this.powerUpEntities.set(pu.id, ent);
+        } else {
+          ent.container.setPosition(pu.x, pu.y);
+        }
+      }
+    }
+    for (const [id, ent] of this.powerUpEntities.entries()) {
+      if (!activePuIds.has(id)) {
+        ent.destroy();
+        this.powerUpEntities.delete(id);
+      }
+    }
+  }
+
+  frameArena() {
+    const cam = this.cameras?.main;
+    if (!cam) return;
+    const vw = this.scale.width || 800;
+    const vh = this.scale.height || 800;
+    // Frame the full 2800x2800 random-shaped arena cleanly in the center of Home
+    const zoom = Math.max(0.18, Math.min(0.45, Math.min(vw, vh) / 2600));
+    cam.setZoom(zoom);
+    cam.centerOn(1400, 1400);
   }
 
   update(_time, delta) {
     const dt = Math.min(0.05, delta / 1000);
-    const { width, height } = this.scale;
+    for (const ent of this.playerEntities.values()) ent.updateInterpolation(dt);
+  }
 
-    this.trailGfx.clear();
-    for (const r of this.runners) {
-      r.x += r.vx * dt;
-      r.y += r.vy * dt;
-      if (r.x < 24 || r.x > width - 24) r.vx *= -1;
-      if (r.y < 24 || r.y > height - 24) r.vy *= -1;
-      r.x = Math.max(24, Math.min(width - 24, r.x));
-      r.y = Math.max(24, Math.min(height - 24, r.y));
-
-      r.pts.push({ x: r.x, y: r.y });
-      if (r.pts.length > 48) r.pts.shift();
-
-      if (r.pts.length >= 2) {
-        this.trailGfx.lineStyle(8, r.color, 0.14);
-        this.trailGfx.beginPath();
-        this.trailGfx.moveTo(r.pts[0].x, r.pts[0].y);
-        for (let i = 1; i < r.pts.length; i++) {
-          this.trailGfx.lineTo(r.pts[i].x, r.pts[i].y);
-        }
-        this.trailGfx.strokePath();
-
-        this.trailGfx.lineStyle(3, r.color, 0.55);
-        this.trailGfx.beginPath();
-        this.trailGfx.moveTo(r.pts[0].x, r.pts[0].y);
-        for (let i = 1; i < r.pts.length; i++) {
-          this.trailGfx.lineTo(r.pts[i].x, r.pts[i].y);
-        }
-        this.trailGfx.strokePath();
-      }
-      this.trailGfx.fillStyle(r.color, 0.95);
-      this.trailGfx.fillCircle(r.x, r.y, 6);
+  cleanupDemo() {
+    if (this.onThemeChange) {
+      window.removeEventListener('tt-theme-change', this.onThemeChange);
+      this.onThemeChange = null;
     }
+    if (this.onResize) {
+      this.scale?.off('resize', this.onResize);
+      this.onResize = null;
+    }
+    if (this.demoEngine) {
+      this.demoEngine.stop();
+      this.demoEngine = null;
+    }
+    for (const ent of this.playerEntities.values()) ent.destroy();
+    this.playerEntities.clear();
+    for (const ent of this.powerUpEntities.values()) ent.destroy();
+    this.powerUpEntities.clear();
+    this.territory?.destroy?.();
+    this.territory = null;
   }
 }

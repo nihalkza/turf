@@ -57,6 +57,7 @@ export function createGameHudScreen(root, actions) {
     </div>
 
     <div id="pu-toast" class="pu-toast hidden"></div>
+    <div id="kill-streak-banner" class="kill-streak-banner hidden" aria-hidden="true"></div>
     <div id="respawn-banner" class="pu-toast hidden" style="top:50%;transform:translate(-50%,-50%);font-size:0.95rem;padding:12px 20px;border-color:#ef4444;"></div>
     <div id="spectate-bar" class="pu-toast hidden" style="top:auto;bottom:78px;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding:8px 14px;">
       <div style="display:flex;align-items:center;gap:8px;">
@@ -133,6 +134,33 @@ export function createGameHudScreen(root, actions) {
   const tugBar = el.querySelector('#tug-bar');
   const standingsStrip = el.querySelector('#standings-strip');
   const puToast = el.querySelector('#pu-toast');
+  const killStreakEl = el.querySelector('#kill-streak-banner');
+  let killStreakTimer = null;
+
+  const getKillStreakWords = kills => {
+    if (kills === 1) return ['FIRST', 'KILL!'];
+    if (kills === 2) return ['DOUBLE', 'KILL!'];
+    if (kills === 3) return ['TRIPLE', 'KILL!'];
+    if (kills === 4) return ['QUADRA', 'KILL!'];
+    return [`${kills}X MEGA`, 'KILL!'];
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('tt:killStreak', e => {
+      if (!killStreakEl || el.classList.contains('hidden')) return;
+      const kills = Number(e?.detail?.kills) || 1;
+      const [line1, line2] = getKillStreakWords(kills);
+      killStreakEl.innerHTML = `<span class="ks-line1">${line1}</span><span class="ks-line2">${line2}</span>`;
+      killStreakEl.classList.remove('hidden', 'ks-animate');
+      void killStreakEl.offsetWidth;
+      killStreakEl.classList.add('ks-animate');
+      if (killStreakTimer) clearTimeout(killStreakTimer);
+      killStreakTimer = setTimeout(() => {
+        killStreakEl.classList.add('hidden');
+        killStreakEl.classList.remove('ks-animate');
+      }, 1450);
+    });
+  }
   const respawnBanner = el.querySelector('#respawn-banner');
   const spectateBar = el.querySelector('#spectate-bar');
   const specLabel = el.querySelector('#spec-label');

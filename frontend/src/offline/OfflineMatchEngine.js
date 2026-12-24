@@ -80,8 +80,10 @@ function pointToSegmentDistSq(px, py, x1, y1, x2, y2) {
  * implementing the exact same state & message interface as TerritoryRoom.
  */
 export class OfflineMatchEngine {
-  constructor(playerName = 'CyberThief', gameMode = 'win') {
+  constructor(playerName = 'CyberThief', gameMode = 'win', options = {}) {
     this.isOffline = true;
+    this.demoBotsOnly = !!options.demoBotsOnly;
+    this.demoBotCount = Math.max(2, Math.min(4, Number(options.botCount) || 3));
     this.sessionId = 'local_player';
     this.reconnectionToken = null;
     this.playerName = (playerName || 'CyberThief').trim().slice(0, 16) || 'CyberThief';
@@ -272,8 +274,8 @@ export class OfflineMatchEngine {
     this.countdownAccum = 0;
     this.lastTickAt = now;
 
-    this.state.phase = 'countdown';
-    this.state.countdown = 3;
+    this.state.phase = this.demoBotsOnly ? 'playing' : 'countdown';
+    this.state.countdown = this.demoBotsOnly ? 0 : 3;
     this.state.timeLeft = this.gameMode === 'endless' ? 0 : 180;
     this.state.matchDuration = 0;
     this.state.winnerSessionId = '';
@@ -291,8 +293,14 @@ export class OfflineMatchEngine {
       [pool[i], pool[j]] = [pool[j], pool[i]];
     }
 
-    const roster =
-      this.gameMode === 'endless'
+    const roster = this.demoBotsOnly
+      ? Array.from({ length: this.demoBotCount }, (_, i) => ({
+          sid: `bot_${i + 1}`,
+          name: pool[i] || `Bot ${i + 1}`,
+          isBot: true,
+          team: 0
+        }))
+      : this.gameMode === 'endless'
         ? [
             { sid: this.sessionId, name: this.playerName, isBot: false, team: 0 },
             { sid: 'bot_1', name: pool[0], isBot: true, team: 0 }

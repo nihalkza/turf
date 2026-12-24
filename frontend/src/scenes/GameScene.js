@@ -70,6 +70,7 @@ export class GameScene extends Phaser.Scene {
     };
     this.scale.on('resize', this.onResize);
 
+    this.myKillCount = 0;
     this.unsubs.push(
       roomManager.on('territorySync', msg => {
         this.territory?.applyRle(msg.rle);
@@ -157,8 +158,13 @@ export class GameScene extends Phaser.Scene {
       }),
       roomManager.on('playerEliminated', msg => {
         const myId = roomManager.room?.sessionId;
-        if (msg.winnerSessionId && msg.winnerSessionId === myId) {
+        if (msg.winnerSessionId && msg.winnerSessionId === myId && msg.loserSessionId !== myId) {
           soundManager.playCutHappy();
+          this.myKillCount = (this.myKillCount || 0) + 1;
+          this.cameras.main.shake(260, 0.012);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('tt:killStreak', { detail: { kills: this.myKillCount } }));
+          }
         } else if (msg.loserSessionId === myId) {
           soundManager.playCutSad();
         }

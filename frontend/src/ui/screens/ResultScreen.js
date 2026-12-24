@@ -12,14 +12,21 @@ export function createResultScreen(root, actions) {
       <div id="res-confetti" class="res-confetti"></div>
 
       <div class="result-content">
-        <div class="res-hero">
+        <div class="res-arcade-banner-wrap">
           <div class="res-crown" id="res-crown">👑</div>
-          <div class="res-avatar-wrap">
-            <div class="res-avatar-ring"></div>
-            <div id="res-avatar" class="res-avatar"></div>
+          <div id="res-ribbon" class="res-ribbon res-ribbon-win">
+            <h2 id="res-title" class="res-ribbon-text">YOU WIN!</h2>
           </div>
-          <h2 id="res-title" class="res-title">VICTORY!</h2>
-          <div id="res-tagline" class="res-tagline">CROWN CLAIMED! ALL TURF IS YOURS!</div>
+          <div id="res-stars" class="res-stars-row">
+            <span class="res-star">⭐</span>
+            <span class="res-star res-star-mid">⭐</span>
+            <span class="res-star">⭐</span>
+          </div>
+        </div>
+
+        <div id="res-hero-card" class="res-hero-card">
+          <div id="res-tagline" class="res-tagline">👑 CROWN CLAIMED! ALL TURF IS YOURS!</div>
+          <div id="res-my-pill" class="res-my-pill">🗺️ 0.0% TURF • ✂️ 0 KILLS • ⭐ +0 PTS</div>
           <p id="res-reason" class="res-reason"></p>
         </div>
 
@@ -30,8 +37,8 @@ export function createResultScreen(root, actions) {
         </div>
 
         <div class="res-actions-dock">
-          <button id="res-rematch-btn" class="btn btn-primary" style="padding:14px 16px;font-size:0.95rem;">⚔️ REMATCH</button>
-          <button id="res-menu-btn" class="btn btn-ghost" style="padding:12px 16px;">🏠 MAIN MENU</button>
+          <button id="res-rematch-btn" class="btn btn-arcade-collect" style="padding:14px 16px;font-size:0.96rem;">⚔️ PLAY AGAIN</button>
+          <button id="res-menu-btn" class="btn btn-ghost" style="padding:12px 16px;">🏠 HOME</button>
         </div>
       </div>
     </div>
@@ -41,9 +48,11 @@ export function createResultScreen(root, actions) {
   const sunburst = el.querySelector('#res-sunburst');
   const confettiBox = el.querySelector('#res-confetti');
   const crownEl = el.querySelector('#res-crown');
-  const avatar = el.querySelector('#res-avatar');
+  const ribbonEl = el.querySelector('#res-ribbon');
+  const starsEl = el.querySelector('#res-stars');
   const titleEl = el.querySelector('#res-title');
   const taglineEl = el.querySelector('#res-tagline');
+  const myPillEl = el.querySelector('#res-my-pill');
   const reasonEl = el.querySelector('#res-reason');
   const rowsEl = el.querySelector('#res-rows');
   const durationEl = el.querySelector('#res-duration');
@@ -89,29 +98,37 @@ export function createResultScreen(root, actions) {
 
     if (state.isDraw) {
       crownEl.textContent = '⚖️';
+      ribbonEl.className = 'res-ribbon res-ribbon-draw';
       titleEl.textContent = 'DRAW!';
-      titleEl.className = 'res-title res-title-draw';
       taglineEl.textContent = 'DEADLOCK! TWO LEGENDS, ONE ARENA!';
       taglineEl.className = 'res-tagline res-tagline-draw';
-      avatar.style.background = 'linear-gradient(135deg,#00d4ff,#a855f7)';
       confettiBox.innerHTML = '';
     } else if (isWin) {
       crownEl.textContent = '👑';
-      titleEl.textContent = 'TURF DOMINATOR!';
-      titleEl.className = 'res-title res-title-win';
-      taglineEl.textContent = '👑 CROWN CLAIMED! ALL TURF IS YOURS!';
+      ribbonEl.className = 'res-ribbon res-ribbon-win';
+      titleEl.textContent = 'YOU WIN!';
+      taglineEl.textContent = '👑 TURF DOMINATOR • ALL ARENA CLAIMED!';
       taglineEl.className = 'res-tagline res-tagline-win';
-      avatar.style.background = state.winnerColor || '#00d4ff';
       spawnConfetti();
     } else {
       crownEl.textContent = '💀';
+      ribbonEl.className = 'res-ribbon res-ribbon-loss';
       titleEl.textContent = 'DEFEAT';
-      titleEl.className = 'res-title res-title-loss';
       taglineEl.textContent = 'TRAIL SHATTERED! RISE AGAIN, WARRIOR!';
       taglineEl.className = 'res-tagline res-tagline-loss';
-      avatar.style.background = state.winnerColor || '#a855f7';
       confettiBox.innerHTML = '';
     }
+
+    const me = state.players.get(mySessionId);
+    const myPct = me ? me.territoryPct || 0 : 0;
+    const myKills = me ? me.kills || 0 : 0;
+    const myScore = me ? me.score || 0 : 0;
+    myPillEl.textContent = `🗺️ ${myPct.toFixed(1)}% TURF  •  ✂️ ${myKills} KILL${myKills === 1 ? '' : 'S'}  •  ⭐ +${myScore} PTS`;
+
+    const starCount = isWin ? 3 : myPct >= 25 || myKills >= 2 ? 2 : 1;
+    starsEl.querySelectorAll('.res-star').forEach((st, i) => {
+      st.classList.toggle('res-star-lit', i < starCount);
+    });
 
     reasonEl.textContent = state.winnerReason || 'Match complete!';
     durationEl.textContent = formatDur(state.matchDuration || 0);

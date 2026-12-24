@@ -51,6 +51,7 @@ export class Territory {
     this.arenaParams = '';
     this.arenaShapeKey = '';
     this.ownerColors = new Map();
+    this.ownerTeams = new Map();
     this.setArenaShape('circle', '');
 
     this.redrawAll();
@@ -63,6 +64,11 @@ export class Territory {
       if (!ps || !ps.playerIndex || !ps.color) return;
       if (this.ownerColors.get(ps.playerIndex) !== ps.color) {
         this.ownerColors.set(ps.playerIndex, ps.color);
+        changed = true;
+      }
+      const team = ps.team || 0;
+      if (this.ownerTeams.get(ps.playerIndex) !== team) {
+        this.ownerTeams.set(ps.playerIndex, team);
         changed = true;
       }
     });
@@ -129,14 +135,15 @@ export class Territory {
   }
 
   /**
-   * Extracts smooth directed Marching-Squares vector contours for one owner (eliminates pixel staircases).
+   * Extracts smooth directed Marching-Squares vector contours for a set of owner indices
+   * (in Team Mode, all teammates share one group so touching territories merge into a single stroke).
    */
-  extractSmoothContours(owner) {
+  extractSmoothContours(ownerSet) {
     let minGx = GRID_SIZE, maxGx = -1, minGy = GRID_SIZE, maxGy = -1;
     for (let gy = 0; gy < GRID_SIZE; gy++) {
       const row = gy * GRID_SIZE;
       for (let gx = 0; gx < GRID_SIZE; gx++) {
-        if (this.grid[row + gx] === owner) {
+        if (ownerSet.has(this.grid[row + gx])) {
           if (gx < minGx) minGx = gx;
           if (gx > maxGx) maxGx = gx;
           if (gy < minGy) minGy = gy;
@@ -147,7 +154,7 @@ export class Territory {
     if (maxGx < minGx) return [];
 
     const has = (gx, gy) =>
-      gx >= 0 && gy >= 0 && gx < GRID_SIZE && gy < GRID_SIZE && this.grid[gy * GRID_SIZE + gx] === owner ? 1 : 0;
+      gx >= 0 && gy >= 0 && gx < GRID_SIZE && gy < GRID_SIZE && ownerSet.has(this.grid[gy * GRID_SIZE + gx]) ? 1 : 0;
 
     const segs = [];
     for (let gy = minGy - 1; gy <= maxGy; gy++) {
@@ -222,7 +229,7 @@ export class Territory {
     const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
 
     // Subtle stadium background outside the arena
-    this.ctx.fillStyle = isLight ? 'rgba(203, 213, 225, 0.58)' : 'rgba(4, 8, 20, 0.58)';
+    this.ctx.fillStyle = isLight ? 'rgba(203, 213, 225, 0.58)' : 'rgba(4, 7, 16, 0.88)';
     this.ctx.fillRect(0, 0, texSize, texSize);
 
     this.ctx.save();
@@ -240,9 +247,9 @@ export class Territory {
     }
     this.ctx.clip();
 
-    // Semi-transparent arena tint so the background image shows clearly
+    // Semi-transparent arena tint so the background image shows clearly without drowning territories
     this.ctx.clearRect(0, 0, texSize, texSize);
-    this.ctx.fillStyle = isLight ? 'rgba(248, 250, 252, 0.34)' : 'rgba(8, 12, 26, 0.52)';
+    this.ctx.fillStyle = isLight ? 'rgba(248, 250, 252, 0.34)' : 'rgba(10, 16, 36, 0.82)';
     this.ctx.fillRect(0, 0, texSize, texSize);
 
     const activeOwners = new Set();
@@ -250,13 +257,24 @@ export class Territory {
       if (this.grid[i] > 0) activeOwners.add(this.grid[i]);
     }
 
+    // Group owners by team (so touching teammates render as ONE unified territory & stroke)
+    const groups = new Map();
     for (const owner of activeOwners) {
-      const loops = this.extractSmoothContours(owner);
+      const team = this.ownerTeams.get(owner) || 0;
+      const gKey = team > 0 ? `team_${team}` : `owner_${owner}`;
+      if (!groups.has(gKey)) {
+        groups.set(gKey, { primaryOwner: owner, owners: new Set() });
+      }
+      groups.get(gKey).owners.add(owner);
+    }
+
+    for (const { primaryOwner, owners } of groups.values()) {
+      const loops = this.extractSmoothContours(owners);
       if (loops.length === 0) continue;
 
-      const customColor = this.ownerColors.get(owner);
-      const fillCol = customColor || OWNER_COLORS[owner] || OWNER_COLORS[1];
-      const darkCol = customColor ? darkenHex(customColor) : (OWNER_DARK[owner] || OWNER_DARK[1]);
+      const customColor = this.ownerColors.get(primaryOwner);
+      const fillCol = customColor || OWNER_COLORS[primaryOwner] || OWNER_COLORS[1];
+      const darkCol = customColor ? darkenHex(customColor) : (OWNER_DARK[primaryOwner] || OWNER_DARK[1]);
 
       // 3D base lip + soft drop shadow in both Light & Dark mode
       this.ctx.save();

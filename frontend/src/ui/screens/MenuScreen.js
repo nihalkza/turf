@@ -123,14 +123,14 @@ export function createMenuScreen(root, actions) {
                 <input id="nickname-input" class="neon-input" type="text" maxlength="16" placeholder="Enter your name..." value="CyberThief" />
               </div>
 
-              <div class="open-rooms-box">
+              <div style="flex:1;min-height:110px;pointer-events:none;"></div>
+
+              <div id="open-rooms-box" class="open-rooms-box open-rooms-bottom hidden">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
-                  <span class="field-label" style="margin:0;">Open Rooms</span>
-                  <button id="refresh-rooms-btn" type="button" class="chip-btn" style="padding:4px 10px;">↻ Refresh</button>
+                  <span class="field-label" style="margin:0;">🟢 Open Rooms</span>
+                  <button id="refresh-rooms-btn" type="button" class="chip-btn" style="padding:3px 9px;font-size:0.68rem;">↻</button>
                 </div>
-                <div id="open-rooms-list" class="open-rooms-list">
-                  <div style="font-size:0.78rem;color:#64748b;text-align:center;padding:4px 0;">Checking open rooms...</div>
-                </div>
+                <div id="open-rooms-list" class="open-rooms-list"></div>
               </div>
 
               <div class="chat-input-row">
@@ -510,6 +510,7 @@ export function createMenuScreen(root, actions) {
   offModeFogBtn.onclick = e => { e.stopPropagation(); setOffMode('fog'); };
 
   const joinBtn = el.querySelector('#join-room-btn');
+  const openRoomsBox = el.querySelector('#open-rooms-box');
   const openRoomsList = el.querySelector('#open-rooms-list');
   const refreshRoomsBtn = el.querySelector('#refresh-rooms-btn');
   const newsTrack = el.querySelector('#news-marquee-track');
@@ -542,10 +543,10 @@ export function createMenuScreen(root, actions) {
       const rooms = await colyseusClient.fetchOpenRooms();
       openRoomsList.innerHTML = '';
       if (rooms.length === 0) {
-        openRoomsList.innerHTML =
-          '<div style="font-size:0.78rem;color:#64748b;text-align:center;padding:4px 0;">No open rooms right now — tap ▶ PLAY below!</div>';
+        openRoomsBox?.classList.add('hidden');
         return;
       }
+      openRoomsBox?.classList.remove('hidden');
 
       for (const r of rooms) {
         const row = document.createElement('div');
