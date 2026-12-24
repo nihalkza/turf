@@ -14,6 +14,9 @@ const AUDIO_FILES = [
   'power_radar',
   'power_zoom_out',
   'power_area_blast',
+  'power_magnet',
+  'power_ghost',
+  'power_freeze',
   'menu_bg',
   'game_bg'
 ];
@@ -338,9 +341,13 @@ class SoundManager {
       DOUBLE_CAPTURE: 'power_double',
       RADAR: 'power_radar',
       ZOOM_OUT: 'power_zoom_out',
-      AREA_BLAST: 'power_area_blast'
+      AREA_BLAST: 'power_area_blast',
+      MAGNET: 'power_magnet',
+      GHOST: 'power_ghost',
+      FREEZE: 'power_freeze'
     };
-    this.playFile(map[kind] || 'power_speed');
+    const key = map[kind] || 'power_speed';
+    this.playFile(this.missingFiles.has(key) ? 'power_speed' : key);
   }
 
   playAreaBlast() {
