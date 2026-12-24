@@ -145,7 +145,7 @@ test('TERRITORY THIEF 1v1 full multiplayer lifecycle', async () => {
     await sleep(500);
 
     const p1State = room1.state.players.get(room1.sessionId);
-    assert.ok(p1State.territoryPct > 0.49, `Expected P1 territory > 0.49%, got ${p1State.territoryPct}`);
+    assert.ok(p1State.territoryPct > 0.25, `Expected P1 territory > 0.25%, got ${p1State.territoryPct}`);
     assert.ok(deltaCount >= 1, 'Expected territoryDelta broadcast to opponent');
 
     // 7. Rematch test after Player 2 leaves / triggers matchEnd

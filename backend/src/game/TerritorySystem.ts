@@ -62,19 +62,19 @@ export class TerritorySystem {
         let bestDist = -1;
         for (let attempt = 0; attempt < 80; attempt++) {
           const ang = Math.random() * Math.PI * 2;
-          const rad = 10 + Math.sqrt(Math.random()) * 28;
+          const rad = GRID_SIZE * 0.1 + Math.sqrt(Math.random()) * (GRID_SIZE * 0.3);
           const gx = Math.round(c + Math.cos(ang) * rad);
           const gy = Math.round(c + Math.sin(ang) * rad);
           if (!this.isCircleCompletelyEmpty(gx, gy, 3)) continue;
 
-          let minSep = placed.length === 0 ? 50 : Infinity;
+          let minSep = placed.length === 0 ? 60 : Infinity;
           for (const p of placed) {
             minSep = Math.min(minSep, Math.hypot(p.gx - gx, p.gy - gy));
           }
           if (minSep > bestDist) {
             bestDist = minSep;
             chosen = { gx, gy };
-            if (minSep >= 24) break;
+            if (minSep >= GRID_SIZE * 0.25) break;
           }
         }
       }
@@ -226,7 +226,7 @@ export class TerritorySystem {
 
       for (let attempt = 0; attempt < 90; attempt++) {
         const ang = Math.random() * Math.PI * 2;
-        const rad = Math.sqrt(Math.random()) * 40;
+        const rad = Math.sqrt(Math.random()) * (GRID_SIZE * 0.42);
         scoreCandidate(Math.round(c + Math.cos(ang) * rad), Math.round(c + Math.sin(ang) * rad));
       }
 

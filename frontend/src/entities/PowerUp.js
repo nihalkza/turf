@@ -17,14 +17,16 @@ export class PowerUpEntity {
     const meta = POWERUP_META[item.kind] || POWERUP_META.SPEED;
 
     this.container = scene.add.container(item.x, item.y).setDepth(6);
-    this.ring = scene.add.circle(0, 0, 22, meta.color, 0.28);
+    this.ring = scene.add.circle(0, 0, 22, meta.color, 0.36);
     this.ring.setStrokeStyle(3, meta.color, 0.95);
     this.label = scene.add
       .text(0, 0, meta.icon, {
         fontFamily: 'Inter, sans-serif',
         fontSize: '20px',
         fontStyle: 'bold',
-        color: '#ffffff'
+        color: '#ffffff',
+        stroke: '#0f172a',
+        strokeThickness: 4
       })
       .setOrigin(0.5);
 

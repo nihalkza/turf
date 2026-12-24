@@ -9,6 +9,11 @@ import { createLobbyScreen } from './ui/screens/LobbyScreen.js';
 import { createMenuScreen } from './ui/screens/MenuScreen.js';
 import { createResultScreen } from './ui/screens/ResultScreen.js';
 
+// Default to crisp Paper.io-style Light Mode, persisted in Settings
+const savedTheme = localStorage.getItem('tt_theme') || 'light';
+localStorage.setItem('tt_theme', savedTheme);
+document.documentElement.setAttribute('data-theme', savedTheme);
+
 const uiRoot = document.getElementById('ui-root');
 const phaserRoot = document.getElementById('phaser-root');
 const splashEl = document.getElementById('splash-screen');
@@ -82,6 +87,7 @@ function pickSpectateTarget(step = 0) {
 
 const hudScreen = createGameHudScreen(uiRoot, {
   onPause: () => modals.openPause(),
+  onExitMatch: () => roomManager.leaveRoom(),
   onTeleport: () => roomManager.sendTeleport(),
   onCycleSpectate: step => {
     pickSpectateTarget(step);
@@ -215,7 +221,18 @@ roomManager.on('playerEliminated', msg => {
   const myId = roomManager.room?.sessionId;
   if (msg && myId && msg.winnerSessionId === myId) {
     statsManager.recordKill();
+    hudScreen.showPowerUpToast('✂️ NICE SLICE! +1 KILL');
+  } else if (msg && msg.winnerName) {
+    hudScreen.showPowerUpToast(`✂️ ${msg.winnerName} sliced a rival!`);
   }
+});
+
+roomManager.on('reconnectPrompt', () => {
+  modals.closePause();
+  modals.openReconnect(
+    () => roomManager.retryReconnect(),
+    () => roomManager.leaveRoom()
+  );
 });
 
 roomManager.on('matchEnd', msg => {
@@ -267,6 +284,4 @@ document.addEventListener('visibilitychange', () => {
   else handleAppShow();
 });
 window.addEventListener('pagehide', handleAppHide);
-window.addEventListener('blur', handleAppHide);
 window.addEventListener('pageshow', handleAppShow);
-window.addEventListener('focus', handleAppShow);

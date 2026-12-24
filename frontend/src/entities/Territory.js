@@ -1,8 +1,8 @@
 import { getArenaBoundaryPoints, parseArenaParams } from '../game/ArenaShape.js';
 
-export const GRID_SIZE = 100;
+export const GRID_SIZE = 140;
 export const CELL_SIZE = 20;
-export const TEX_CELL = 10; // 1000x1000 CanvasTexture scaled 2x -> 2000x2000 arena
+export const TEX_CELL = 8; // 1120x1120 CanvasTexture scaled 2.5x -> 2800x2800 arena
 
 const OWNER_COLORS = {
   1: '#00c4f0',
@@ -40,7 +40,7 @@ export class Territory {
     this.canvasTex = scene.textures.createCanvas(this.texKey, texSize, texSize);
     this.ctx = this.canvasTex.getContext();
 
-    this.sprite = scene.add.image(1000, 1000, this.texKey);
+    this.sprite = scene.add.image(1400, 1400, this.texKey);
     this.sprite.setDisplaySize(GRID_SIZE * CELL_SIZE, GRID_SIZE * CELL_SIZE);
     this.sprite.setDepth(1);
 
@@ -77,21 +77,24 @@ export class Territory {
     this.arenaParams = paramsJson || '';
 
     this.borderGfx.clear();
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
+    const outerCol = isLight ? 0x0284c7 : 0x00d4ff;
+    const innerCol = isLight ? 0x0f172a : 0xa855f7;
     if (!shape || shape === 'circle') {
-      this.borderGfx.lineStyle(12, 0x00d4ff, 0.25);
-      this.borderGfx.strokeCircle(1000, 1000, 980);
-      this.borderGfx.lineStyle(4, 0xa855f7, 0.9);
-      this.borderGfx.strokeCircle(1000, 1000, 972);
+      this.borderGfx.lineStyle(12, outerCol, isLight ? 0.22 : 0.25);
+      this.borderGfx.strokeCircle(1400, 1400, 1372);
+      this.borderGfx.lineStyle(4, innerCol, isLight ? 0.65 : 0.9);
+      this.borderGfx.strokeCircle(1400, 1400, 1364);
       this.redrawAll();
       return;
     }
 
     const params = parseArenaParams(shape, paramsJson);
-    const outerPts = getArenaBoundaryPoints(shape, params, 2000, CELL_SIZE, 16, 180);
-    const innerPts = getArenaBoundaryPoints(shape, params, 2000, CELL_SIZE, 24, 180);
-    this.borderGfx.lineStyle(12, 0x00d4ff, 0.28);
+    const outerPts = getArenaBoundaryPoints(shape, params, 2800, CELL_SIZE, 16, 180);
+    const innerPts = getArenaBoundaryPoints(shape, params, 2800, CELL_SIZE, 24, 180);
+    this.borderGfx.lineStyle(12, outerCol, isLight ? 0.22 : 0.28);
     this.borderGfx.strokePoints(outerPts, true);
-    this.borderGfx.lineStyle(4, 0xa855f7, 0.92);
+    this.borderGfx.lineStyle(4, innerCol, isLight ? 0.65 : 0.92);
     this.borderGfx.strokePoints(innerPts, true);
     this.redrawAll();
   }
@@ -216,8 +219,10 @@ export class Territory {
     const r = texSize * 0.486;
     this.ctx.clearRect(0, 0, texSize, texSize);
 
-    // Subtle dark stadium vignette outside the circular arena so arena pops
-    this.ctx.fillStyle = 'rgba(4, 8, 20, 0.58)';
+    const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
+
+    // Subtle stadium background outside the arena
+    this.ctx.fillStyle = isLight ? 'rgba(203, 213, 225, 0.58)' : 'rgba(4, 8, 20, 0.58)';
     this.ctx.fillRect(0, 0, texSize, texSize);
 
     this.ctx.save();
@@ -235,9 +240,9 @@ export class Territory {
     }
     this.ctx.clip();
 
-    // Neutral arena tint inside the circle
+    // Semi-transparent arena tint so the background image shows clearly
     this.ctx.clearRect(0, 0, texSize, texSize);
-    this.ctx.fillStyle = 'rgba(8, 12, 26, 0.52)';
+    this.ctx.fillStyle = isLight ? 'rgba(248, 250, 252, 0.34)' : 'rgba(8, 12, 26, 0.52)';
     this.ctx.fillRect(0, 0, texSize, texSize);
 
     const activeOwners = new Set();
@@ -253,9 +258,12 @@ export class Territory {
       const fillCol = customColor || OWNER_COLORS[owner] || OWNER_COLORS[1];
       const darkCol = customColor ? darkenHex(customColor) : (OWNER_DARK[owner] || OWNER_DARK[1]);
 
-      // 3D base lip offset slightly downward
+      // 3D base lip + soft drop shadow in both Light & Dark mode
       this.ctx.save();
       this.ctx.translate(0, 3);
+      this.ctx.shadowColor = isLight ? 'rgba(15, 23, 42, 0.34)' : 'rgba(0, 0, 0, 0.55)';
+      this.ctx.shadowBlur = 5;
+      this.ctx.shadowOffsetY = 2;
       this.ctx.fillStyle = darkCol;
       this.ctx.beginPath();
       for (const poly of loops) {
@@ -266,10 +274,10 @@ export class Territory {
       this.ctx.fill('nonzero');
       this.ctx.restore();
 
-      // Crisp top territory fill + smooth edge stroke
+      // Crisp top territory fill + thin dark edge stroke in both Light & Dark mode
       this.ctx.fillStyle = fillCol;
-      this.ctx.strokeStyle = fillCol;
-      this.ctx.lineWidth = 1.5;
+      this.ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.42)' : 'rgba(6, 9, 19, 0.65)';
+      this.ctx.lineWidth = 1.3;
       this.ctx.lineJoin = 'round';
       this.ctx.beginPath();
       for (const poly of loops) {

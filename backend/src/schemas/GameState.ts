@@ -39,8 +39,8 @@ export class GameState extends Schema {
   @type('string') winnerReason: string = '';
   @type('boolean') isDraw: boolean = false;
 
-  @type('uint8') gridWidth: number = 100;
-  @type('uint8') gridHeight: number = 100;
+  @type('uint8') gridWidth: number = 140;
+  @type('uint8') gridHeight: number = 140;
   @type('uint8') cellSize: number = 20;
   @type('uint32') territoryVersion: number = 0;
   @type('string') arenaShape: string = 'circle';

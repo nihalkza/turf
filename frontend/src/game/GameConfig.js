@@ -7,11 +7,12 @@ import { ResultScene } from '../scenes/ResultScene.js';
 
 export function createPhaserGame(parentId = 'phaser-root') {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const isLight = (localStorage.getItem('tt_theme') || 'light') === 'light';
 
   return new Phaser.Game({
     type: Phaser.AUTO,
     parent: parentId,
-    backgroundColor: '#060913',
+    backgroundColor: isLight ? '#eef3fa' : '#060913',
     fps: {
       target: 120,
       smoothStep: true

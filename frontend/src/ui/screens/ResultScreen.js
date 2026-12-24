@@ -26,7 +26,7 @@ export function createResultScreen(root, actions) {
         <div id="res-rows" class="res-rows-list"></div>
 
         <div class="res-meta-bar">
-          <span>⏱️ Match Duration: <strong id="res-duration" style="color:#f8fafc;">00:00</strong></span>
+          <span>⏱️ Match Duration: <strong id="res-duration" style="color:var(--text-main);">00:00</strong></span>
         </div>
 
         <div class="res-actions-dock">
@@ -150,7 +150,7 @@ export function createResultScreen(root, actions) {
       name.style.cssText = 'font-weight:700;font-size:0.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
       name.textContent = `${p.name}${p.sessionId === mySessionId ? ' (You)' : ''}`;
       const kills = document.createElement('span');
-      kills.style.cssText = 'font-size:0.72rem;color:#94a3b8;';
+      kills.style.cssText = 'font-size:0.72rem;color:var(--text-muted);';
       kills.textContent = `✂️ ${p.kills || 0} Kill${p.kills === 1 ? '' : 's'} • ${p.score} pts`;
       nameWrap.appendChild(name);
       nameWrap.appendChild(kills);

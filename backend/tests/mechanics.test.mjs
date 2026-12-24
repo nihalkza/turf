@@ -49,7 +49,7 @@ test('TerritorySystem captures enclosed loop and updates ScoreSystem', () => {
   p1.doubleUntil = Date.now() + 5000;
   scores.addCaptureBonus(p1, capture.capturedCells.length, Date.now());
   scores.updateScores(state, territory);
-  assert.ok(p1.territoryPct > 0.49);
+  assert.ok(p1.territoryPct > 0.2);
   assert.ok(p1.score > 490);
 });
 

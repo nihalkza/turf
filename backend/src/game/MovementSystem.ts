@@ -1,9 +1,9 @@
 import { PlayerState } from '../schemas/PlayerState';
 import { ArenaShapeParams, getArenaRadiusAtAngle, parseArenaParams } from './ArenaShape';
 
-export const GRID_SIZE = 100;
+export const GRID_SIZE = 140;
 export const CELL_SIZE = 20;
-export const ARENA_PIXELS = GRID_SIZE * CELL_SIZE; // 2000 x 2000
+export const ARENA_PIXELS = GRID_SIZE * CELL_SIZE; // 2800 x 2800
 export const BASE_SPEED = 265;
 export const SPEED_BOOST_MULT = 1.45;
 export const BOUNDARY_SPEED_MULT = 1.24;
@@ -18,6 +18,7 @@ function normalizeAngle(a: number): number {
 export class MovementSystem {
   private targetAngles = new Map<string, number>();
   private prevPositions = new Map<string, { x: number; y: number }>();
+  private boundaryAutopilot = new Map<string, number>(); // +1 = t1 (CCW), -1 = t2 (CW)
   private arenaShape = 'circle';
   private arenaParams: ArenaShapeParams = parseArenaParams('circle');
 
@@ -27,6 +28,7 @@ export class MovementSystem {
   }
 
   setTargetDirection(sessionId: string, dx: number, dy: number): void {
+    this.boundaryAutopilot.delete(sessionId);
     this.targetAngles.set(sessionId, Math.atan2(dy, dx));
   }
 
@@ -36,6 +38,7 @@ export class MovementSystem {
     player.angle = angle;
     player.dirX = Math.cos(angle);
     player.dirY = Math.sin(angle);
+    this.boundaryAutopilot.delete(player.sessionId);
     this.targetAngles.set(player.sessionId, angle);
     this.prevPositions.set(player.sessionId, { x, y });
   }
@@ -65,9 +68,32 @@ export class MovementSystem {
     const curDist = Math.hypot(curDx, curDy);
     const curTheta = Math.atan2(curDy, curDx);
     const curMaxR = getArenaRadiusAtAngle(curTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
-    const nearBoundary = curDist >= curMaxR - CELL_SIZE * 1.4;
+    const autoSign = this.boundaryAutopilot.get(player.sessionId);
+    const nearBoundary = autoSign !== undefined || curDist >= curMaxR - CELL_SIZE * 1.4;
     const speedMult = (player.speedUntil > now ? SPEED_BOOST_MULT : 1.0) * (nearBoundary ? BOUNDARY_SPEED_MULT : 1.0);
     const speed = BASE_SPEED * speedMult;
+
+    if (autoSign !== undefined) {
+      // Boundary autopilot: stay locked onto the boundary curve until user moves via joystick
+      const eps = 0.025;
+      const r1 = getArenaRadiusAtAngle(curTheta - eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const r2 = getArenaRadiusAtAngle(curTheta + eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      const tx = Math.cos(curTheta + eps) * r2 - Math.cos(curTheta - eps) * r1;
+      const ty = Math.sin(curTheta + eps) * r2 - Math.sin(curTheta - eps) * r1;
+      const t1 = normalizeAngle(Math.atan2(ty, tx));
+      const tangent = autoSign > 0 ? t1 : normalizeAngle(t1 + Math.PI);
+      const stepX = player.x + Math.cos(tangent) * speed * dt;
+      const stepY = player.y + Math.sin(tangent) * speed * dt;
+      const nTheta = Math.atan2(stepY - center, stepX - center);
+      const nMaxR = getArenaRadiusAtAngle(nTheta, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
+      player.x = center + Math.cos(nTheta) * nMaxR;
+      player.y = center + Math.sin(nTheta) * nMaxR;
+      player.angle = tangent;
+      player.dirX = Math.cos(tangent);
+      player.dirY = Math.sin(tangent);
+      this.targetAngles.set(player.sessionId, tangent);
+      return;
+    }
 
     let nx = player.x + player.dirX * speed * dt;
     let ny = player.y + player.dirY * speed * dt;
@@ -80,7 +106,7 @@ export class MovementSystem {
       nx = center + (dx / dist) * maxR;
       ny = center + (dy / dist) * maxR;
 
-      // Auto-steer smoothly along the boundary tangent (supports circle, oval, and wavy borders)
+      // Engage boundary autopilot along the boundary tangent
       const eps = 0.025;
       const r1 = getArenaRadiusAtAngle(theta - eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
       const r2 = getArenaRadiusAtAngle(theta + eps, this.arenaShape, this.arenaParams) * CELL_SIZE - CELL_SIZE * 1.15;
@@ -88,8 +114,10 @@ export class MovementSystem {
       const ty = Math.sin(theta + eps) * r2 - Math.sin(theta - eps) * r1;
       const t1 = normalizeAngle(Math.atan2(ty, tx));
       const t2 = normalizeAngle(t1 + Math.PI);
-      const tangent = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle)) ? t1 : t2;
-      player.angle = normalizeAngle(player.angle + normalizeAngle(tangent - player.angle) * Math.min(1, dt * 14));
+      const useT1 = Math.abs(normalizeAngle(t1 - player.angle)) <= Math.abs(normalizeAngle(t2 - player.angle));
+      const tangent = useT1 ? t1 : t2;
+      this.boundaryAutopilot.set(player.sessionId, useT1 ? 1 : -1);
+      player.angle = tangent;
       player.dirX = Math.cos(player.angle);
       player.dirY = Math.sin(player.angle);
       this.targetAngles.set(player.sessionId, tangent);
@@ -101,5 +129,6 @@ export class MovementSystem {
   removePlayer(sessionId: string): void {
     this.targetAngles.delete(sessionId);
     this.prevPositions.delete(sessionId);
+    this.boundaryAutopilot.delete(sessionId);
   }
 }

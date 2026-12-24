@@ -5,11 +5,12 @@ export class RoomManager {
   constructor() {
     this.room = null;
     this.reconnectionToken = null;
+    this.lastReconnectionToken = null;
     this.listeners = new Map();
     this.connectionStatus = 'disconnected';
     this.isConsentedLeave = false;
     this.latestTerritoryRle = null;
-    this.territoryGrid = new Uint8Array(10000);
+    this.territoryGrid = new Uint8Array(140 * 140);
     this.spectateTargetId = null;
   }
 
@@ -69,7 +70,7 @@ export class RoomManager {
           const val = msg.rle[i];
           const count = msg.rle[i + 1];
           if (val !== 0 && count > 0) {
-            this.territoryGrid.fill(val, idx, Math.min(10000, idx + count));
+            this.territoryGrid.fill(val, idx, Math.min(this.territoryGrid.length, idx + count));
           }
           idx += count;
         }
@@ -80,12 +81,12 @@ export class RoomManager {
     room.onMessage('territoryDelta', msg => {
       if (Array.isArray(msg.clearedCells)) {
         for (const c of msg.clearedCells) {
-          if (c >= 0 && c < 10000) this.territoryGrid[c] = 0;
+          if (c >= 0 && c < this.territoryGrid.length) this.territoryGrid[c] = 0;
         }
       }
       if (Array.isArray(msg.cells)) {
         for (const c of msg.cells) {
-          if (c >= 0 && c < 10000) this.territoryGrid[c] = msg.ownerIndex;
+          if (c >= 0 && c < this.territoryGrid.length) this.territoryGrid[c] = msg.ownerIndex;
         }
       }
       this.emit('territoryDelta', msg);
@@ -137,19 +138,22 @@ export class RoomManager {
 
     room.onLeave(async code => {
       if (room.isOffline || this.isConsentedLeave || code === 1000) {
+        this.lastReconnectionToken = null;
         this.cleanup();
         this.emit('left', { consented: true });
         return;
       }
 
+      const token = this.reconnectionToken || this.lastReconnectionToken;
+      if (token) this.lastReconnectionToken = token;
       this.connectionStatus = 'reconnecting';
       this.emit('connection', 'reconnecting');
 
-      if (this.reconnectionToken) {
-        for (let attempt = 0; attempt < 4; attempt++) {
+      if (token) {
+        for (let attempt = 0; attempt < 3; attempt++) {
           try {
-            await new Promise(r => setTimeout(r, 1200));
-            const reconnected = await colyseusClient.reconnect(this.reconnectionToken);
+            await new Promise(r => setTimeout(r, 1000));
+            const reconnected = await colyseusClient.reconnect(token);
             this.bindRoom(reconnected);
             reconnected.send('requestSync');
             return;
@@ -157,12 +161,35 @@ export class RoomManager {
             // retry
           }
         }
+        // Keep lastReconnectionToken so user can tap Retry Rejoin in the popup
+        this.room = null;
+        this.connectionStatus = 'disconnected';
+        this.emit('connection', 'disconnected');
+        this.emit('reconnectPrompt', { token });
+        return;
       }
 
       this.cleanup();
       this.emit('connection', 'disconnected');
       this.emit('left', { consented: false });
     });
+  }
+
+  async retryReconnect() {
+    const token = this.lastReconnectionToken || this.reconnectionToken;
+    if (!token) return false;
+    this.connectionStatus = 'reconnecting';
+    this.emit('connection', 'reconnecting');
+    try {
+      const reconnected = await colyseusClient.reconnect(token);
+      this.bindRoom(reconnected);
+      reconnected.send('requestSync');
+      return true;
+    } catch {
+      this.connectionStatus = 'disconnected';
+      this.emit('connection', 'disconnected');
+      return false;
+    }
   }
 
   sendReady(ready) {

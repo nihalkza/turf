@@ -8,7 +8,6 @@ const POWERUP_TYPES: PowerUpType[] = [
   'SHIELD',
   'TELEPORT',
   'DOUBLE_CAPTURE',
-  'RADAR',
   'ZOOM_OUT',
   'AREA_BLAST',
   'MAGNET',
